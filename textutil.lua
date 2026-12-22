@@ -38,6 +38,17 @@ function TextUtil.foldCase(text)
 	return ok_utf8proc and Utf8Proc.lowercase(text) or text:lower()
 end
 
+-- Whether two words only differ in their endings, like the forms of one word do
+-- ("sensata" and "sensato"): two thirds of the longer one are the same.
+function TextUtil.sameBeginning(a, b)
+	a, b = chars_of(TextUtil.foldCase(a)), chars_of(TextUtil.foldCase(b))
+	local same = 0
+	while a[same + 1] and a[same + 1] == b[same + 1] do
+		same = same + 1
+	end
+	return same > 0 and same * 3 >= math.max(#a, #b) * 2
+end
+
 -- The first letter as a capital, for a button without room for its name.
 function TextUtil.initial(text)
 	local first = chars_of(text)[1]

@@ -34,9 +34,11 @@ return function(t)
     t:check(t:small_menu() ~= nil, "and leaves the small menu open")
     t:tap(536, 60)
     t:wait(0.4)
-    if t:n_windows() > 1 then
-        t:tap(536, 60)
-        t:wait(0.4)
-    end
-    t:eq(t:n_windows(), 1, "taps outside close both")
+    t:eq(t:n_windows(), 1, "a tap outside closes both")
+
+    t:hold(river)
+    t:wait(0.6)
+    t:tap_text("^Close$")
+    t:wait(0.4)
+    t:eq(t:n_windows(), 1, "a tap on a button of that window works at once, and closes the small menu")
 end

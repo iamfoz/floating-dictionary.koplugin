@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """End-to-end tests: runs scenarios inside the real KOReader, headless.
 
-    python3 test/rig/run.py --koreader DIR [scenario.lua ...] [-j N] [--out DIR] [-v]
+    python3 test/rig/run.py --koreader DIR [scenario ...] [-j N] [--out DIR] [-v]
 
 DIR is an unpacked desktop Linux build of KOReader (the folder with reader.lua and ./luajit).
-KOREADER_DIR in the environment does the same. Without scenario names, everything in
-test/rig/scenarios/ runs. See README.md for how to write one.
+KOREADER_DIR in the environment does the same. A scenario is a name from test/rig/scenarios/ or
+the path of a file; without any, everything in that folder runs. See README.md for how to write one.
 """
 import argparse
 import concurrent.futures
@@ -64,17 +64,20 @@ def prepare(source, home, args):
 
 
 def jobs(path):
-    """One run per screen size the scenario lists."""
+    """One run per screen size and per variant that the scenario lists."""
     with open(path, encoding="utf8") as f:
-        sizes = header(f.read(), "size", DEFAULT_SIZE).split()
-    return [(path, size) for size in sizes]
+        source = f.read()
+    return [(path, size, variant) for size in header(source, "size", DEFAULT_SIZE).split()
+            for variant in header(source, "variants", "-").split()]
 
 
 def run(job, args):
-    path, size = job
+    path, size, variant = job
     name = os.path.splitext(os.path.basename(path))[0]
-    if len(jobs(path)) > 1:
+    if len({s for _, s, _ in jobs(path)}) > 1:
         name += "@" + size
+    if variant != "-":
+        name += "@" + variant
     out = os.path.join(args.out, name)
     shutil.rmtree(out, ignore_errors=True)
     home = out + "/home"
@@ -83,6 +86,7 @@ def run(job, args):
     prepare(source, home, args)
     width, height = size.split("x")
     env = dict(os.environ, KO_HOME=home, HOME=out, LC_ALL="C.UTF-8", FD_OUT=out, FD_SCENARIO=os.path.abspath(path),
+               FD_VARIANT=variant,
                SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIO_DRIVER="dummy",
                EMULATE_READER_W=width, EMULATE_READER_H=height, EMULATE_READER_DPI=DPI.get(size, "300"),
                # A test must never reach the network.
@@ -128,7 +132,8 @@ def main():
     if not args.koreader or not os.path.exists(os.path.join(args.koreader, "reader.lua")):
         parser.error("point --koreader (or KOREADER_DIR) at an unpacked KOReader for desktop Linux")
     folder = HERE + "/scenarios"
-    paths = args.scenarios or sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".lua"))
+    paths = [s if os.path.exists(s) else f"{folder}/{s}.lua" for s in args.scenarios] or sorted(
+        os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".lua"))
     work = [job for path in paths for job in jobs(path)]
     args.out = os.path.abspath(args.out) if args.out else tempfile.mkdtemp(prefix="fdrig-")
     args.isolate = subprocess.run(["unshare", "-n", "true"], capture_output=True).returncode == 0

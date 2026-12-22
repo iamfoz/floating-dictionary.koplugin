@@ -13,6 +13,16 @@ T.add("textutil: initial", function()
     T.eq(TextUtil.initial(nil), "?")
 end)
 
+T.add("textutil: forms of one word begin the same", function()
+    for _, pair in ipairs({ { "sensata", "sensato" }, { "sensata", "sensatez" }, { "niñas", "niña" }, { "Casas", "casa" }, { "light", "light" } }) do
+        assert(TextUtil.sameBeginning(pair[1], pair[2]), pair[1] .. " / " .. pair[2])
+        assert(TextUtil.sameBeginning(pair[2], pair[1]), pair[2] .. " / " .. pair[1])
+    end
+    for _, pair in ipairs({ { "ripe", "river" }, { "horse", "house" }, { "cat", "catalogue" }, { "ñ", "n" }, { "", "" }, { "a", "" } }) do
+        assert(not TextUtil.sameBeginning(pair[1], pair[2]), pair[1] .. " / " .. pair[2])
+    end
+end)
+
 -- before, word, after, sentence
 local SENTENCES = {
     { "The dog slept. The ", "river", " ran past the tree. It was cold.", "The river ran past the tree." },

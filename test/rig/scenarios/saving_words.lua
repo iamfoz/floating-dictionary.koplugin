@@ -55,4 +55,12 @@ return function(t)
     t:wait(0.4)
     t:check(t:saved_words().ripe ~= nil, "but the word itself is saved")
     t:eq(vocabulary[2], "ripe/ripe", "in both places")
+    t:plugin():popCard()
+
+    -- sdcv only knows the endings of English words: other forms are found as look-alikes, too.
+    t:event("LookupWord", "streama")
+    t:wait_for(function() return t:card() end)
+    t:wait(0.4)
+    t:tap_action("vocabulary")
+    t:check(t:saved_words().stream ~= nil, "a look-alike with another ending is saved as the entry shown")
 end

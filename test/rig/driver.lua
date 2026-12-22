@@ -23,7 +23,8 @@ local function rep(...)
 end
 
 -- run: 1 for the first start of KOReader, 2 for the restart of a scenario marked --@runs 2, and so on
-local t = { checks = 0, fails = 0, run = tonumber(os.getenv("FD_RUN") or "1"), out = OUT }
+-- variant: one of the words after --@variants; each gets a run of its own, at the same time as the others
+local t = { checks = 0, fails = 0, run = tonumber(os.getenv("FD_RUN") or "1"), variant = os.getenv("FD_VARIANT"), out = OUT }
 
 function t:log(...)
     rep("LOG ", ...)
@@ -357,11 +358,26 @@ function t:tap_text(pattern, nth)
     return true
 end
 
--- Taps a button in the footer of the card by its action, e.g. "translate".
-function t:tap_action(id)
-    local button = self:walk(self:card(), function(w)
-        return rawget(w, "action_id") == id
+-- The button in the footer of the card for an action such as "translate".
+function t:action_button(id)
+    local index, label, n = nil, nil, 0
+    for i, action in ipairs(self:plugin():getVisibleActions()) do
+        if action.id == id then
+            -- buttons of other plugins may be missing, so those are found by their text
+            index, label = i, action.kind == "external_button" and self:plugin():getActionButtonLabel(action)
+        end
+    end
+    return index and self:walk(self:card(), function(w)
+        if not w.onTapSelectButton then
+            return false
+        end
+        n = n + 1
+        return label and w.text == label or not label and n == index
     end)
+end
+
+function t:tap_action(id)
+    local button = self:action_button(id)
     if self:check(button, "the card has a button for " .. id) then
         self:tap(button.dimen)
     end
