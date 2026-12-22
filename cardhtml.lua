@@ -14,10 +14,21 @@ function CardHtml.isHtml(text)
 	return tostring(text or ""):find("</?%a[^<>]*>") ~= nil
 end
 
+-- Plain text of our own page. Each line of Hebrew, Arabic and the like runs in the direction of its first letter, as in
+-- KOReader's own window.
+local function newText(html)
+	if not html:find("[\214-\223]") then -- the first byte of the letters from U+0580 to U+07FF
+		return '<div class="floatingdictionary-text">' .. html .. "</div>"
+	end
+	return ((html .. "\n"):gsub("([^\n]*)\n", function(line)
+		return '<div class="floatingdictionary-text" dir="auto">' .. (line:find("%S") and line or "&#160;") .. "</div>"
+	end))
+end
+
 -- Plain text, with its own line breaks, blank lines and indents.
 function CardHtml.fromText(text)
 	text = tostring(text or ""):gsub("\r\n?", "\n"):gsub("\t", "    "):gsub("%s+$", "")
-	return '<div class="floatingdictionary-text">' .. CardHtml.escape(text) .. "</div>"
+	return newText(CardHtml.escape(text))
 end
 
 -- Takes the pronunciation out of the beginning of an entry, so that it can stand beside the headword. Only when it comes
@@ -73,6 +84,7 @@ li { margin: 0.18em 0; }
 
 -- The style sheet of the page. fields:
 --   face, face_css: the name of the font, and the rules that make it known
+--   list_indent: the room for the numbers of a list, if this font needs more than usual
 --   style_id: the look of the card
 --   justify: straight right edges
 --   html: the page; css: the style sheet that belongs to the dictionary, if it has one
@@ -80,14 +92,19 @@ function CardHtml.getCss(fields)
 	local css = {
 		fields.face_css or "",
 		"@page { margin: 0; font-family: '" .. fields.face .. "'; }",
-		"body { margin: 0; line-height: 1.3; font-family: '" .. fields.face .. "'; "
+		-- Thai and some other languages have no spaces to break a line at.
+		"body { margin: 0; line-height: 1.3; overflow-wrap: break-word; font-family: '" .. fields.face .. "'; "
 			.. (fields.justify and "text-align: justify; " or "")
 			.. (fields.style_id == "kindle" and "font-style: italic; " or "") .. "}",
-		-- As in KOReader's own window: the numbers of a list stand in its padding, which has room for two digits, on
-		-- both sides because of languages written from right to left.
+		-- As in KOReader's own window: the numbers of a list stand in its padding, on both sides because of languages
+		-- written from right to left.
 		"blockquote, dd { margin: 0 1em; }",
-		"ol, ul, menu { margin: 0; padding: 0 1.7em; }",
-		"a { color: black; }",
+		("ol, ul, menu { margin: 0; padding: 0 %.2fem; }"):format(math.max(1.7, fields.list_indent or 0)),
+		"a[href] { color: black; }", -- MuPDF has a rule of its own for this selector, which beats one for "a"
+		-- MuPDF leaves the first page empty if there is a space above a table that needs more than one.
+		-- And it breaks words in the columns if it may: it makes them just as wide as their longest word, or a hair less.
+		"table { border-spacing: 0; overflow-wrap: normal; }",
+		"td, th { padding: 0.05em 0.3em; }",
 		".floatingdictionary-text { white-space: pre-wrap; }",
 	}
 	if fields.style_id == "kindle" then

@@ -12,6 +12,14 @@ T.add("cardhtml: plain text keeps its line breaks and indents", function()
     T.eq(CardHtml.fromText("a <b> & c"), '<div class="floatingdictionary-text">a &lt;b&gt; &amp; c</div>')
 end)
 
+T.add("cardhtml: each line of a text with Hebrew or Arabic has its own direction", function()
+    local line = '<div class="floatingdictionary-text" dir="auto">%s</div>'
+    T.eq(CardHtml.fromText("נהר (river)\n\n  نهر"), line:format("נהר (river)") .. line:format("&#160;") .. line:format("  نهر"))
+    for _, text in ipairs({ "río", "река", "ποταμός", "แม่น้ำ", "川" }) do
+        T.eq(CardHtml.fromText(text), '<div class="floatingdictionary-text">' .. text .. "</div>", "all others stay in one piece")
+    end
+end)
+
 T.add("cardhtml: HTML is told from plain text", function()
     for text, expected in pairs({
         ["<p>one</p>"] = true, ["one<br/>two"] = true, ["one</i>"] = true,

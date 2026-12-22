@@ -3,6 +3,7 @@ card.lua -- the dictionary card, and the small menu beside a selected word: how 
 screen, and what touches and keys do to them. What they show, and what their buttons do, is decided in main.lua.
 --]]--
 
+local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
@@ -33,11 +34,13 @@ local PANEL_MAX_HEIGHT_RATIO = 0.38
 local MIN_CONTENT_WIDTH = Screen:scaleBySize(120)
 local ICON_SIZE = 24 -- of the buttons of the card, with text of size UI_FONT_SIZE
 local BUTTON_ROW_HEIGHT = 46
+local SMALLEST_BUTTON_SIZE = 12 -- of the texts on them, the smallest one that the definition can have
+local BUTTON_TEXT_MARGIN = Screen:scaleBySize(4) -- between a text and the lines beside its button
 local LINE_HEIGHT = 1.3 -- of the definition, see cardhtml.lua
+local LOW_CARD = 14 -- so many times the height of the letters: a card with less room, as on a screen held sideways, saves lines
 local POPUP_BORDER_THICKNESS_DEFAULT = Size.border.thin
 local POPUP_BORDER_DARKNESS_DEFAULT = 1.0
 -- The trail of look-ups at the top of the card ("... -> Patas -> Pelo -> ADN").
-local BREADCRUMB_ARROW_TEXT = " \xE2\x86\x92 " -- " -> " (U+2192 RIGHTWARDS ARROW)
 local BREADCRUMB_ELLIPSIS_TEXT = "..."
 local ICON_SEARCH = "appbar.search"
 
@@ -196,7 +199,7 @@ end
 local function getFontFamily(plugin)
 	local font = plugin and plugin.ui and plugin.ui.font
 	for _, family in ipairs({
-		G_reader_settings:readSetting("floatingdictionary_font_family") or "",
+		plugin and plugin:getFontFamilyOverride() or "",
 		font and font.font_face or "",
 		G_reader_settings:readSetting("cre_font") or "",
 	}) do
@@ -253,6 +256,14 @@ local function getFontCss(family)
 	return table.concat(css, "\n"), "FloatingDictionaryFace"
 end
 
+-- How far a list has to be indented for numbers with two digits, as a multiple of the size of the font.
+local function getListIndent(family)
+	local number = TextWidget:new({ text = "00. ", face = getFont(family, UI_FONT_SIZE) })
+	local indent = number:getSize().w / number.face.size
+	number:free()
+	return indent
+end
+
 -- Button helpers -------------------------------------------------------------
 -- ButtonTable only supports icons from KOReader's global icon search path.
 -- This small button keeps the same visual structure but can also render an
@@ -274,6 +285,7 @@ local PreviewButton = InputContainer:extend({
 	-- wider than the slot it was given (width), the button simply grows to
 	-- fit the whole text instead of clipping it.
 	no_truncate = false,
+	max_text_width = nil, -- a longer label loses its end, even with no_truncate
 	height = Screen:scaleBySize(48),
 	icon_width = nil,
 	icon_height = nil,
@@ -335,7 +347,7 @@ function PreviewButton:init()
 			text = self.text or "",
 			face = self.face or Font:getFace("cfont", UI_FONT_SIZE),
 			bold = self.bold,
-			max_width = (not self.no_truncate) and inner_w or nil,
+			max_width = self.max_text_width or (not self.no_truncate) and inner_w or nil,
 			fgcolor = self.fgcolor or (self.disabled and Blitbuffer.COLOR_LIGHT_GRAY or nil),
 		})
 	end
@@ -427,6 +439,7 @@ local BreadcrumbWord = InputContainer:extend({
 	bold = false,
 	fgcolor = nil, -- optional explicit text color; used by the Kindle style's tab
 	              -- row (see makeKindleTabsRow) to gray out the inactive tabs
+	max_width = nil, -- a longer text loses its end
 	callback = nil,
 })
 
@@ -435,6 +448,7 @@ function BreadcrumbWord:init()
 		text = self.text or "",
 		face = self.face,
 		bold = self.bold,
+		max_width = self.max_width,
 		fgcolor = self.fgcolor,
 	})
 	self.label_widget = label
@@ -455,6 +469,19 @@ function BreadcrumbWord:onTapBreadcrumbWord()
 		self.callback()
 	end
 	return true
+end
+
+-- The most that a text may be wide for texts of these widths to fit into `room` together, so that only the longest ones
+-- lose their ends; or nil if all of them fit.
+local function getTextLimit(widths, room)
+	table.sort(widths)
+	for i, width in ipairs(widths) do
+		local share = math.floor(room / (#widths - i + 1))
+		if width > share then
+			return math.max(1, share)
+		end
+		room = room - width
+	end
 end
 
 -- Card -------------------------------------------------------------------------
@@ -568,7 +595,18 @@ function Card:init()
 	local content_width = math.max(MIN_CONTENT_WIDTH, inner_width - layout.content_padding_left - layout.content_padding_right)
 	local em = Screen:scaleBySize(self.font_size) -- the height of the letters of the definition
 
-	-- The rows above the definition and those below it. The definition gets the height that they leave.
+	-- As tall as the reader allows, but not over the selected text.
+	local gap = Screen:scaleBySize(8) -- between the card and the text
+	local text_top, text_bottom = getSelectedArea(self.boxes)
+	local max_height = math.floor(screen_height * self.card_height_ratio) - edge_margin
+	if text_top and not self.center_on_screen then
+		max_height = math.min(max_height,
+			(self.anchor_top and text_top or screen_height - text_bottom) - gap - edge_margin)
+	end
+	self.is_low = max_height < LOW_CARD * em
+
+	-- The rows above the definition and those below it. The definition gets the height that they leave, but never less than
+	-- two lines.
 	local above, below = VerticalGroup:new({ align = "left" }), VerticalGroup:new({ align = "left" })
 	local function addGap(rows, height)
 		table.insert(rows, VerticalSpan:new({ width = math.floor(height + 0.5) }))
@@ -595,7 +633,8 @@ function Card:init()
 			bold = true,
 		}))
 	else
-		table.insert(top_rows, self:makeBreadcrumb(content_width))
+		self.trail = self:makeBreadcrumb(content_width)
+		table.insert(top_rows, self.trail)
 		if self.kindle_tabs and #self.kindle_tabs > 0 then
 			table.insert(top_rows, self:makeKindleTabsRow(content_width))
 		end
@@ -624,7 +663,7 @@ function Card:init()
 	addGap(above, layout.definition_gap * em)
 
 	local name_below
-	if self.dictionary_name and layout.dictionary_at_end then
+	if self.dictionary_name and layout.dictionary_at_end and not self.is_name_in_heading then
 		addGap(below, layout.dictionary_gap * em)
 		if layout.dictionary_rule_color then
 			addRow(below, newRule(content_width, Screen:scaleBySize(1), layout.dictionary_rule_color))
@@ -643,14 +682,6 @@ function Card:init()
 		table.insert(below, newRule(inner_width, border, border_color))
 	end
 
-	-- As tall as the reader allows, but not over the selected text; and never less than two lines of the definition.
-	local gap = Screen:scaleBySize(8) -- between the card and the text
-	local text_top, text_bottom = getSelectedArea(self.boxes)
-	local max_height = math.floor(screen_height * self.card_height_ratio) - edge_margin
-	if text_top and not self.center_on_screen then
-		max_height = math.min(max_height,
-			(self.anchor_top and text_top or screen_height - text_bottom) - gap - edge_margin)
-	end
 	local fixed_height = above:getSize().h + below:getSize().h + 2 * frame_border
 	self.htmlwidget = self:makeHtmlWidget(content_width,
 		math.max(max_height - fixed_height, math.ceil(2 * LINE_HEIGHT * em) + Screen:scaleBySize(4)))
@@ -741,7 +772,7 @@ function Card:makeHeading(width)
 		end
 		word:free()
 		if size == 1 then
-			word = self:makeLines(self.word, room, 3)
+			word = self:makeLines(self.word, 1, room, 3, { bold = true, italic = layout.word_italic })
 			break
 		end
 		size = math.max(1, math.min(size - 0.02, size * room / word_width))
@@ -758,13 +789,22 @@ function Card:makeHeading(width)
 			table.insert(line, pronunciation)
 		else
 			pronunciation:free()
-			fields.beside, fields.max_width = nil, width
-			table.insert(rows, self:makeText(self.pronunciation, layout.pronunciation_size, fields))
+			table.insert(rows, self:makeLines(self.pronunciation, layout.pronunciation_size, width, 3, fields))
 		end
 	end
 	if counter then
 		table.insert(line, HorizontalSpan:new({ width = gap }))
 		table.insert(line, self:makeText(counter, layout.counter_size, { color = Blitbuffer.COLOR_GRAY_6, beside = word }))
+	end
+	if self.dictionary_name and layout.dictionary_at_end and self.is_low then
+		local rest = width - line:getSize().w - 2 * gap
+		line:resetLayout()
+		if rest > 5 * Screen:scaleBySize(self.font_size) then -- otherwise it gets its line below the definition after all
+			table.insert(line, HorizontalSpan:new({ width = 2 * gap }))
+			table.insert(line, self:makeText(self.dictionary_name, layout.dictionary_size,
+				{ italic = layout.dictionary_italic, color = Blitbuffer.COLOR_GRAY_6, beside = word, max_width = rest }))
+			self.is_name_in_heading = true
+		end
 	end
 	return rows
 end
@@ -773,7 +813,8 @@ end
 function Card:getHeldPart(from, to)
 	local area, lines = self.headword.dimen, self.headword[1]
 	if not lines.onHoldStartText then -- KOReader's texts with one line cannot tell, its texts with several lines can
-		lines = self:makeLines(self.word, area.w + Screen:scaleBySize(4), 1, self.headword_size)
+		lines = self:makeLines(self.word, self.headword_size, area.w + Screen:scaleBySize(4), 1,
+			{ bold = true, italic = self._layout.word_italic })
 		lines.dimen = area
 	end
 	local function onText(pos)
@@ -793,10 +834,10 @@ function Card:getHeldPart(from, to)
 	return part
 end
 
--- A headword that is too long for one line.
-function Card:makeLines(text, width, max_lines, size)
-	local face, bold = getFont(self.font_family, self.font_size * (size or 1), true, self._layout.word_italic)
-	local fields = { text = text, face = face, bold = bold, width = width, auto_para_direction = true }
+-- A text that may need more than one line.
+function Card:makeLines(text, size, width, max_lines, options)
+	local face, bold = getFont(self.font_family, self.font_size * size, options.bold, options.italic)
+	local fields = { text = text, face = face, bold = bold, fgcolor = options.color, width = width, auto_para_direction = true }
 	local lines = TextBoxWidget:new(fields)
 	if lines:getAllLineCount() > max_lines then
 		fields.height = max_lines * lines:getLineHeight()
@@ -811,18 +852,26 @@ end
 -- The dictionary that the entry is from. In the Classic style, the counter stands beside it.
 function Card:makeDictionaryName(width)
 	local layout = self._layout
+	local text = self.dictionary_name
+	if self.counter and not layout.dictionary_at_end then
+		text = text .. " · " .. self.counter
+	end
 	local fields = { italic = layout.dictionary_italic, color = layout.dictionary_rule_color and Blitbuffer.COLOR_GRAY_3 }
-	local counter = not layout.dictionary_at_end and self.counter
-		and self:makeText(" · " .. self.counter, layout.dictionary_size, fields)
-	fields.max_width = width - (counter and counter:getSize().w or 0)
-	local name = self:makeText(self.dictionary_name, layout.dictionary_size, fields)
-	return counter and HorizontalGroup:new({ name, counter }) or name
+	local name = self:makeText(text, layout.dictionary_size, fields)
+	if name:getSize().w > width then
+		name:free()
+		name = self:makeLines(text, layout.dictionary_size, width, 3, fields)
+	end
+	return name
 end
 
 function Card:makeHtmlWidget(width, height)
+	-- MuPDF has one parser for pages without mistakes, which does not know tags in capitals, and falls back to the other
+	-- one by itself. That one would decode "&amp;lt;" twice.
+	local has_capital_tags = self.html_body:find("</?%u") ~= nil
 	return ScrollHtmlWidget:new({
-		html_body = self.html_body,
-		is_xhtml = true, -- falls back to HTML by itself, which would decode "&amp;lt;" twice
+		html_body = has_capital_tags and self.html_body:gsub("<BR", "<br") or self.html_body, -- KOReader has a fix for "<br>"
+		is_xhtml = not has_capital_tags,
 		css = self.css,
 		html_resource_directory = self.html_resource_directory,
 		default_font_size = Screen:scaleBySize(self.font_size),
@@ -865,25 +914,31 @@ function Card:makeBreadcrumb(width)
 	local layout = self._layout
 	local face = Font:getFace("cfont", layout.breadcrumb_font_size)
 	local count = #labels
+	local arrow_text = BD.mirroredUILayout() and " ← " or " → "
 
-	local function measure(text, bold)
-		local probe = TextWidget:new({ text = text, face = face, bold = bold })
+	local function measure(text, bold, max_width)
+		local probe = TextWidget:new({ text = text, face = face, bold = bold, max_width = max_width })
 		local w = probe:getSize().w
 		probe:free()
 		return w
 	end
 
-	local arrow_w = measure(BREADCRUMB_ARROW_TEXT, false)
+	local arrow_w = measure(arrow_text, false)
 	local ellipsis_w = measure(BREADCRUMB_ELLIPSIS_TEXT, false)
+
+	-- The current word and the one to go back to are always there. If one of them is a sentence, it loses its end.
+	local room = width - arrow_w - (count > 2 and ellipsis_w + arrow_w or 0)
+	local max_widths = { [count] = room - math.min(measure(labels[count - 1], false), math.floor(width / 3)) }
+	max_widths[count - 1] = room - measure(labels[count], true, max_widths[count])
 
 	-- Walk backwards from the last (current, bold) word, greedily including
 	-- older steps while they still fit alongside their arrow.
-	local included_from = count + 1 -- lowest index included so far (exclusive bound)
+	local included_from = count -- lowest index included so far
 	local used_width = 0
 
 	for i = count, 1, -1 do
 		local is_last = (i == count)
-		local word_w = measure(labels[i], is_last)
+		local word_w = measure(labels[i], is_last, max_widths[i])
 		local arrow_cost = is_last and 0 or arrow_w
 		local candidate_width = used_width + word_w + arrow_cost
 
@@ -900,34 +955,29 @@ function Card:makeBreadcrumb(width)
 		included_from = i
 	end
 
-	-- Degenerate case: even the single last word doesn't fit the width on its
-	-- own. Show just the word (unbounded), rather than nothing at all.
-	if included_from > count then
-		included_from = count
-	end
-
 	local widgets = {}
 	local truncated = included_from > 1
 
 	if truncated then
 		table.insert(widgets, TextWidget:new({ text = BREADCRUMB_ELLIPSIS_TEXT, face = face }))
-		table.insert(widgets, TextWidget:new({ text = BREADCRUMB_ARROW_TEXT, face = face }))
+		table.insert(widgets, TextWidget:new({ text = arrow_text, face = face }))
 	end
 
 	for i = included_from, count do
 		local is_last = (i == count)
 		if is_last then
-			table.insert(widgets, TextWidget:new({ text = labels[i], face = face, bold = true }))
+			table.insert(widgets, BreadcrumbWord:new({ text = labels[i], face = face, bold = true, max_width = max_widths[i] }))
 		else
 			table.insert(widgets, BreadcrumbWord:new({
 				text = labels[i],
 				face = face,
 				bold = false,
+				max_width = max_widths[i],
 				callback = self.breadcrumb_callback and function()
 					self.breadcrumb_callback(i)
 				end,
 			}))
-			table.insert(widgets, TextWidget:new({ text = BREADCRUMB_ARROW_TEXT, face = face }))
+			table.insert(widgets, TextWidget:new({ text = arrow_text, face = face }))
 		end
 	end
 
@@ -948,11 +998,11 @@ end
 -- tappable; the others are plain-weight, gray, sit flush with the active
 -- tab's baseline, and each tap directly runs that action.
 --
--- Labels are NEVER truncated: every tab is exactly as wide as its own full
--- text (there is no max_width / ellipsis anywhere in this row). If the whole
--- row would be wider than the popup, the gap between tabs shrinks first and,
--- only if that still isn't enough, the font size is reduced a step at a time
--- until every full label fits on the one row.
+-- Every tab is as wide as its own full text. If the whole row would be wider
+-- than the popup, the gap between tabs shrinks first and, if that still isn't
+-- enough, the font size is reduced a step at a time until every full label
+-- fits on the one row. Only if even the smallest size is too large do the
+-- longest labels lose their ends.
 function Card:makeKindleTabsRow(width)
 	local tabs = self.kindle_tabs
 	if type(tabs) ~= "table" or #tabs == 0 then
@@ -968,10 +1018,11 @@ function Card:makeKindleTabsRow(width)
 	local bar_gap = Screen:scaleBySize(3)
 	local gap_count = #tabs - 1
 
-	-- Total width of all the (full, untruncated) labels at a given font size.
+	-- Total width of all the (full, untruncated) labels at a given font size,
+	-- and the width of each.
 	local function measureLabels(font_size)
 		local face = Font:getFace("cfont", font_size)
-		local total = 0
+		local total, widths = 0, {}
 		for _, tab in ipairs(tabs) do
 			local probe = TextWidget:new({
 				text = tab.label or "",
@@ -980,9 +1031,10 @@ function Card:makeKindleTabsRow(width)
 			})
 			local size = probe:getSize()
 			total = total + (size and size.w or 0)
+			table.insert(widths, size and size.w or 0)
 			probe:free()
 		end
-		return face, total
+		return face, total, widths
 	end
 
 	local function computeGap(labels_total)
@@ -994,13 +1046,14 @@ function Card:makeKindleTabsRow(width)
 	end
 
 	local font_size = base_font_size
-	local face, labels_total = measureLabels(font_size)
+	local face, labels_total, label_widths = measureLabels(font_size)
 	local gap = computeGap(labels_total)
 	while font_size > min_font_size and labels_total + gap * gap_count > width do
 		font_size = font_size - 1
-		face, labels_total = measureLabels(font_size)
+		face, labels_total, label_widths = measureLabels(font_size)
 		gap = computeGap(labels_total)
 	end
+	local max_label_width = getTextLimit(label_widths, width - gap * gap_count)
 
 	local widgets = {}
 	for index, tab in ipairs(tabs) do
@@ -1016,6 +1069,7 @@ function Card:makeKindleTabsRow(width)
 			-- fgcolor nil) so it never reads as a lighter default/gray on
 			-- devices where "unset" isn't quite black.
 			fgcolor = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY,
+			max_width = max_label_width,
 			callback = tab.callback,
 		})
 		local label_width = label:getSize() and label:getSize().w or 0
@@ -1045,6 +1099,49 @@ function Card:makeKindleTabsRow(width)
 	return HorizontalGroup:new(widgets)
 end
 
+-- How large the buttons of the footer are: as large as the definition, unless they would make the card wider than the
+-- screen. Then the gaps between them shrink first (Kobo), and the texts and icons next. If even the smallest size does
+-- not help, the longest texts lose their ends.
+-- Returns the font of the texts, the size of the icons, the gap, and the most that a text may be wide, or nil if there is
+-- no such limit.
+function Card:fitButtons(button_specs, width)
+	local layout = self._layout
+	local gap_count = #button_specs - 1
+	local max_gap, text_margin = layout.button_row_separator_width, BUTTON_TEXT_MARGIN
+	local room = width - #button_specs * 2 * Size.padding.button
+	if layout.button_layout_mode == "compact_left" then
+		max_gap, text_margin = layout.button_compact_gap, 0
+		room = room - layout.content_padding_left - layout.content_padding_right
+	end
+
+	local size = self.font_size
+	while true do
+		local face = getFont(self.font_family, size)
+		local icon_size = math.floor(Screen:scaleBySize(ICON_SIZE * size / UI_FONT_SIZE) * (layout.button_icon_scale or 1))
+		local min_gap = math.min(max_gap, Screen:scaleBySize(size * 0.4)) -- with less, two names read like one
+		local texts, texts_width, others_width = {}, 0, gap_count * min_gap
+		for _, item in ipairs(button_specs) do
+			if item.spec.icon_file or item.spec.icon then
+				others_width = others_width + icon_size
+			else
+				local probe = TextWidget:new({ text = item.spec.text or "", face = face, bold = true })
+				table.insert(texts, probe:getSize().w)
+				probe:free()
+				texts_width = texts_width + texts[#texts]
+				others_width = others_width + text_margin
+			end
+		end
+		local spare = room - texts_width - others_width
+		if spare >= 0 then
+			return face, icon_size, math.min(max_gap, min_gap + math.floor(spare / math.max(1, gap_count)))
+		elseif size <= SMALLEST_BUTTON_SIZE then
+			return face, icon_size, min_gap, getTextLimit(texts, room - others_width)
+		end
+		local ratio = room / (texts_width + others_width)
+		size = math.max(SMALLEST_BUTTON_SIZE, math.min(size - 1, math.floor(size * ratio)))
+	end
+end
+
 -- Builds the footer row of buttons.
 --
 -- IMPORTANT (issue: custom Button Text getting truncated like "Traduc..."):
@@ -1052,17 +1149,14 @@ end
 -- the natural width its own label needs -- using the exact same face/bold
 -- settings the button will render with -- and only then distributes any
 -- leftover horizontal space evenly between the buttons. When the sum of
--- the natural widths already exceeds the available row width, the buttons
--- are shrunk proportionally but never below their own measured minimum, so
--- a fully visible (non-truncated) label is the preferred outcome in every
--- case. TextWidget's own max_width/ellipsis path is only ever hit as a last
--- resort when the sum genuinely cannot fit even at minimum size.
+-- the natural widths already exceeds the available row width, fitButtons()
+-- makes all labels smaller, so a fully visible (non-truncated) label is the
+-- preferred outcome in every case. The ellipsis is only a last resort when
+-- the sum genuinely cannot fit even at the smallest size.
 function Card:makeButtons(width)
 	local layout = self._layout
 	local scale = self.font_size / UI_FONT_SIZE
 	local button_height = Screen:scaleBySize(BUTTON_ROW_HEIGHT * scale)
-	local icon_size = Screen:scaleBySize(ICON_SIZE * scale)
-	local button_face = getFont(self.font_family, self.font_size)
 	local separator_width = layout.button_row_separator_width
 	local separator_color = layout.body_separator_color
 	local button_specs = {}
@@ -1089,13 +1183,13 @@ function Card:makeButtons(width)
 		return HorizontalGroup:new({})
 	end
 
+	local button_face, icon_size, gap, max_text_width = self:fitButtons(button_specs, width)
+
 	-- Kobo's reference footer: small, natural-width icon buttons packed
 	-- together and pinned to the left, with the rest of the row left empty
 	-- -- never stretched/justified to fill the full width like Classic.
 	if layout.button_layout_mode == "compact_left" then
 		local compact_height = math.floor(button_height * (layout.button_height_scale or 1))
-		local compact_icon_size = math.floor(icon_size * (layout.button_icon_scale or 1))
-		local gap = layout.button_compact_gap or 0
 
 		local function makeCompactButton(spec, callback)
 			spec = spec or {}
@@ -1108,9 +1202,10 @@ function Card:makeButtons(width)
 				width = nil,
 				auto_width = true, -- natural width, not stretched to fill a slot
 				no_truncate = true,
+				max_text_width = max_text_width,
 				height = compact_height,
-				icon_width = compact_icon_size,
-				icon_height = compact_icon_size,
+				icon_width = icon_size,
+				icon_height = icon_size,
 				show_parent = self,
 				callback = callback,
 			})
@@ -1149,9 +1244,7 @@ function Card:makeButtons(width)
 	-- first so a long custom Button Text ("Traducir palabra", ...) still
 	-- gets a slot wide enough to render it whole whenever the row can
 	-- afford it, and never gets ellipsised while there's still slack to
-	-- distribute. Only when the row genuinely can't fit everything at
-	-- minimum size do we compress; in that (rare) case TextWidget still
-	-- truncates as a last resort.
+	-- distribute.
 	local separator_count = math.max(0, button_count - 1)
 	local available_button_width = math.max(1, width - separator_width * separator_count)
 
@@ -1167,41 +1260,26 @@ function Card:makeButtons(width)
 				text = spec.text or "",
 				face = button_face,
 				bold = true,
+				max_width = max_text_width,
 			})
 			local sz = probe:getSize()
 			probe:free()
-			min_w = (sz and sz.w or 0) + 2 * Size.padding.button + Screen:scaleBySize(4)
+			min_w = (sz and sz.w or 0) + 2 * Size.padding.button + BUTTON_TEXT_MARGIN
 		end
 		min_widths[index] = min_w
 		total_min = total_min + min_w
 	end
 
-	local use_min_widths = total_min <= available_button_width
-	local per_button_extra, extra_remainder, fallback_button_width, fallback_remainder
-	if use_min_widths then
-		local extra = available_button_width - total_min
-		per_button_extra = math.floor(extra / button_count)
-		extra_remainder = extra - per_button_extra * button_count
-	else
-		-- Ni siquiera cabe el texto mínimo: reparto proporcional al ancho
-		-- disponible, nunca por debajo del mínimo calculado para cada
-		-- botón (así el texto personalizado nunca queda cortado "de
-		-- gratis", y en el peor caso el widget aún tiene margen para
-		-- mostrar el texto completo).
-		fallback_button_width = math.floor(available_button_width / button_count)
-		fallback_remainder = available_button_width - (fallback_button_width * button_count)
-	end
+	local extra = available_button_width - total_min
+	local per_button_extra = math.floor(extra / button_count)
+	local extra_remainder = extra - per_button_extra * button_count
 
 	local function getButtonWidth(index)
-		if use_min_widths then
-			local w = min_widths[index] + per_button_extra
-			if index <= extra_remainder then
-				w = w + 1
-			end
-			return w
+		local w = min_widths[index] + per_button_extra
+		if index <= extra_remainder then
+			w = w + 1
 		end
-		local w = fallback_button_width + (index <= fallback_remainder and 1 or 0)
-		return math.max(w, min_widths[index] or 0)
+		return w
 	end
 
 	local function makeButton(spec, callback, index)
@@ -1213,7 +1291,7 @@ function Card:makeButtons(width)
 			face = button_face,
 			disabled = spec.disabled,
 			width = getButtonWidth(index),
-			no_truncate = true,
+			max_text_width = max_text_width,
 			height = button_height,
 			icon_width = icon_size,
 			icon_height = icon_size,
@@ -1427,9 +1505,11 @@ function Card:onSwipeFollow(_arg, ges)
 		return false
 	end
 
-	if ges.direction == "west" then
+	-- Where the interface runs from right to left, so do swipes, like those on a page.
+	local direction = BD.flipDirectionIfMirroredUILayout(ges.direction)
+	if direction == "west" then
 		return self:onNextDictionary()
-	elseif ges.direction == "east" then
+	elseif direction == "east" then
 		return self:onPrevDictionary()
 	elseif (ges.direction == "north" or ges.direction == "south") and ges.pos and self:isOnText(ges.pos) then
 		return self.htmlwidget:onScrollText(nil, ges)
@@ -1833,5 +1913,6 @@ Card.STYLE_KINDLE = POPUP_STYLE_KINDLE
 Card.FONT_SIZE = UI_FONT_SIZE
 Card.getFontFamily = getFontFamily
 Card.getFontCss = getFontCss
+Card.getListIndent = getListIndent
 
 return Card

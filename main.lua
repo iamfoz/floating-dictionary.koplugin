@@ -1358,7 +1358,7 @@ end
 -- the book's font, then the global CRE font, then our own default).
 function FloatingDictionary:getFontFamilyOverride()
 	local name = G_reader_settings:readSetting(SETTING_FONT_FAMILY)
-	if name and name ~= "" then
+	if type(name) == "string" and name ~= "" then
 		return name
 	end
 	return nil
@@ -2968,7 +2968,7 @@ function FloatingDictionary:getActionIconSpec(action_id)
 	-- default so it always fits the button instead of being cut off; a
 	-- custom label is shown as-is, and makeButtons() sizes the button to
 	-- the label's own natural width so even a long custom label renders
-	-- in full instead of being truncated.
+	-- in full as long as the row has room for it.
 	return { text = self:getActionButtonLabel(action) }
 end
 
@@ -4712,6 +4712,7 @@ function FloatingDictionary:newCard(word, result, number, count, fields)
 		css = CardHtml.getCss({
 			face_css = face_css,
 			face = face,
+			list_indent = Card.getListIndent(font_family),
 			style_id = style_id,
 			justify = G_reader_settings:nilOrTrue("dict_justify"),
 			html = html,

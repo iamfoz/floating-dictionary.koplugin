@@ -15,4 +15,7 @@ return function(t)
     t:set("floatingdictionary_font_family", "Noto Sans")
     t:check(width() ~= serif, "the two fonts can be told apart")
     t:eq(own, serif, "the card uses the reader's default font")
+    t:set("floatingdictionary_font_family", true) -- from a settings file that somebody has edited
+    t:eq(width(), own, "something that is no font is ignored")
+    t:eq(select(2, t:crawl_menu())[1], nil, "in the menu, too")
 end
