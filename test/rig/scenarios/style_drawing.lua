@@ -73,6 +73,34 @@ return function(t)
             check(style[2], plain)
         end
     end
+
+    -- Thick lines leave less and less of the paper free. They do not end at the edge of the tile that a pattern repeats.
+    if t.variant == "grey" then
+        local function share_of_paper(style, thickness)
+            t:set("floatingdictionary_highlight_thickness", { [style] = thickness })
+            local index = t:highlight(first, last, { drawer = style, color = color })
+            local marked, paper, inked = pixels(), 0, 0
+            for i, old in ipairs(plain) do
+                if old.grey > 250 then
+                    paper = paper + 1
+                    inked = inked + (old.grey - marked[i].grey > 8 and 1 or 0)
+                end
+            end
+            ui.highlight:deleteHighlight(index)
+            return inked / paper
+        end
+        for style, shares in pairs({
+            dotted_fill = { [1] = 1 / 36, [5] = 25 / 36, [20] = 1 }, wavy_fill = { [1] = 1 / 12, [8] = 8 / 12, [20] = 1 },
+            diagonal = { [2] = 2 / 7, [5] = 5 / 7 }, grid = { [4] = 40 / 49 },
+        }) do
+            for thickness, expected in pairs(shares) do
+                local share = share_of_paper(style, thickness)
+                t:check(math.abs(share - expected) < 0.05,
+                    ("%s, %d px: %.2f of the paper is inked, expected %.2f"):format(style, thickness, share, expected))
+            end
+        end
+        t:set("floatingdictionary_highlight_thickness", nil)
+    end
     ui.highlight.getHighlightColor = getHighlightColor
 
     -- "Invert highlight color in night mode" goes for our fills and patterns as well.

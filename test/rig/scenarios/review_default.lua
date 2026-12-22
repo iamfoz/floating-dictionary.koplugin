@@ -34,7 +34,7 @@ return function(t)
     t:broadcast("Suspend")
     t:broadcast("Resume")
     t:wait(1.2)
-    t:check(not review(), "never while Floating Dictionary is turned off")
+    t:check(review(), "also while the card for look-ups is switched off: this one has switches of its own")
     t:close_windows()
     t:set("floatingdictionary_enabled", true)
 

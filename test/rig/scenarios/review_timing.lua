@@ -1,5 +1,6 @@
 --@settings { ["floatingdictionary_wordreview_on_open"] = true, ["floatingdictionary_wordreview_on_resume"] = true }
--- The review card only comes up over an undisturbed page, and nothing of ours outlives the book or a sleep.
+-- The review card only comes up over an undisturbed page, or over the file browser, and nothing of ours outlives the book or
+-- a sleep.
 return function(t)
     local UIManager = require("ui/uimanager")
     local InfoMessage = require("ui/widget/infomessage")
@@ -48,4 +49,14 @@ return function(t)
     t:check(t:fm() ~= nil, "back in the file browser")
     t:eq(t:n_windows(), 1, "nothing of ours is left over it")
     t:shot("browser")
+
+    plugin = t:plugin()
+    for source, n in pairs({ random = 1, both = 1, saved = 0 }) do
+        t:set("floatingdictionary_wordreview_source_mode", source)
+        t:broadcast("Suspend")
+        t:broadcast("Resume")
+        t:wait(1.4)
+        t:eq(reviews(), n, "on waking there, with the source " .. source)
+        t:close_windows()
+    end
 end

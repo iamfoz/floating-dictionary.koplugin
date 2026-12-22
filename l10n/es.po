@@ -256,8 +256,8 @@ msgstr "Resaltar"
 msgid "Highlight styles"
 msgstr "Estilos de subrayado"
 
-msgid "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
-msgstr "Intensidad con la que se dibuja este estilo, de 0.1 (muy claro) a 1 (sólido)."
+msgid "How dark this style is drawn, from 0 (very light) to 1 (solid)."
+msgstr "Intensidad con la que se dibuja este estilo, de 0 (muy claro) a 1 (sólido)."
 
 msgid "Installing…"
 msgstr "Instalando…"

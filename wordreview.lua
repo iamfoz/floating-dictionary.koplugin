@@ -634,10 +634,10 @@ end
 -- One of the words saved in this book that are still to be learnt. A word that was
 -- saved more often comes up more often, but not in proportion: 12 times makes it
 -- 3.5 times as likely.
-function WordReview:pickSavedWord(plugin, passed_over)
+function WordReview:pickSavedWord(plugin)
 	local rows, total_weight = {}, 0
 	for _, row in ipairs(WordStore.rows(plugin.ui, true)) do
-		if not row.mastered and not (passed_over and passed_over[row.word]) then
+		if not row.mastered then
 			row.weight = 1 + math.log(math.max(1, row.count))
 			total_weight = total_weight + row.weight
 			rows[#rows + 1] = row
@@ -817,12 +817,11 @@ end
 
 -- The word to review now, as { word = "..." }, or nil if there is none. The source
 -- mode decides where it comes from: "saved" never falls back to a random word.
--- passed_over: saved words that do not count, as { word = true }.
-function WordReview:pickWordToReview(plugin, passed_over)
+function WordReview:pickWordToReview(plugin)
 	local mode = self:getReviewSourceMode()
 
 	if mode ~= self.SOURCE_MODE_RANDOM then
-		local row = self:pickSavedWord(plugin, passed_over)
+		local row = self:pickSavedWord(plugin)
 		if row then
 			return row
 		end
@@ -860,24 +859,24 @@ function WordReview:maybeShowReview(plugin, trigger)
 			return
 		end
 	end
-	if not plugin:isPreviewEnabled() then
-		return
-	end
 
-	-- A word may have no entry in the dictionaries that are on for this book. Then
-	-- another one, but not for long: a look-up can take a second on a slow device.
-	local passed_over = {}
-	for _ = 1, 3 do
-		local choice = self:pickWordToReview(plugin, passed_over)
+	-- A random word may turn out to have no entry. Then another one, but not for
+	-- long: a look-up can take a second on a slow device.
+	for _i = 1, 3 do
+		local choice = self:pickWordToReview(plugin)
 		if not choice then
 			return
 		end
 		local entries = plugin:findEntries(choice.word)
+		if not entries and choice.book then
+			-- The reader has saved it, so it has its turn. Phrases and names rarely have an entry.
+			local text = T(_("No definition found for \"%1\"."), choice.word)
+			entries = { { word = choice.word, dict = "", definition = text, no_result = true } }
+		end
 		if entries then
 			plugin:showReviewPopup(choice.word, entries)
 			return
 		end
-		passed_over[choice.word] = true
 	end
 end
 
@@ -1635,7 +1634,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		end
 		local row = rows[index]
 		local entries = {}
-		for _, entry in ipairs(plugin:findEntries(row.word) or {}) do
+		for _, entry in ipairs(plugin:findEntries(row.word, not row.is_this_book) or {}) do
 			local text = entry.is_html and htmlToText(entry.definition) or entry.definition
 			if text ~= "" then
 				table.insert(entries, { dict = entry.dict or "", text = text })

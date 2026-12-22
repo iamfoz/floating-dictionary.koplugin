@@ -1,7 +1,7 @@
 --@runs 3
 --@settings { ["floatingdictionary_wordreview_on_open"] = false, ["floatingdictionary_save_destination"] = "word_review" }
 --@expect cannot read .*(broken|planted)
--- The words saved with version 6.3 or older are all taken over, once. The old files stay as they are, and when an older
+-- The words saved with version 6.2.4 or older are all taken over, once. The old files stay as they are, and when an older
 -- version has been used again, only what is new in them is added.
 return function(t)
     local words = t:load("words")(t)

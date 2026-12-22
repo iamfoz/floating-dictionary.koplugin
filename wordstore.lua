@@ -6,7 +6,7 @@ comes from. A book is recognised by the checksum KOReader makes of its content,
 so its words stay with it when the file is renamed or moved, or when KOReader's
 folder for book metadata is changed. They also outlive the book itself.
 
-Up to version 6.3 every book had a file of its own in its metadata folder, and
+Up to version 6.2.4 every book had a file of its own in its metadata folder, and
 the words were lost with that folder. Those files are read once and then left
 as they are, for anyone who goes back to an older version.
 --]]--
@@ -38,6 +38,7 @@ local store
 local n_words_in_file = 0
 local file_stamp -- of the file, when it was last read or written here
 local unreadable = {} -- [path of an older version's file] = when it was written
+local has_looked_everywhere = false -- whether importAllOldFiles() has run in this session
 
 local function filePath()
 	return DataStorage:getSettingsDir() .. "/floatingdictionary_words.lua"
@@ -344,8 +345,10 @@ end
 
 -- Finds the files of older versions: in KOReader's two folders for metadata, and
 -- in the folders that hold the books of its history. Any others are found when
--- their book is opened.
+-- their book is opened. Returns whether there was anything new.
 local function importAllOldFiles()
+	has_looked_everywhere = true
+	local has_new_words = false
 	local folders = {}
 	for _, root in ipairs({ DataStorage:getDocSettingsDir(), DataStorage:getDocSettingsHashDir() }) do
 		util.findFiles(root, function(path, name)
@@ -371,13 +374,15 @@ local function importAllOldFiles()
 		end
 	end
 	for _, folder in ipairs(folders) do
-		local ok, err = pcall(importFile, folder .. "/" .. OLD_FILE_NAME, function()
+		local ok, is_new = pcall(importFile, folder .. "/" .. OLD_FILE_NAME, function()
 			return describeBook(folder, book_of[folder])
 		end)
 		if not ok then
-			logger.warn("FloatingDictionary: could not import the words in", folder, err)
+			logger.warn("FloatingDictionary: could not import the words in", folder, is_new)
 		end
+		has_new_words = has_new_words or ok and is_new
 	end
+	return has_new_words
 end
 
 -- What KOReader knows about the book that is open, if any.
@@ -572,6 +577,10 @@ end
 -- @bool only_this_book leaves out the words of the other books
 function WordStore.rows(ui, only_this_book)
 	load(ui)
+	-- Once in every session: some books may have been out of reach the first time, on a memory card for example.
+	if not only_this_book and not has_looked_everywhere and importAllOldFiles() then
+		save()
+	end
 	local this_book = openBook(ui)
 	local rows = {}
 	for _, book in ipairs(only_this_book and { this_book } or store.books) do

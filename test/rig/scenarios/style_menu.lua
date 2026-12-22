@@ -5,7 +5,7 @@
 --@settings { language = os.getenv('FD_VARIANT') }
 --@settings { floatingdictionary_language = 'en' }
 --@settings { floatingdictionary_fancy_highlight_thickness = { grid = 12, diagonal = 2, wavy_underline = 5, crosshatch = 1 } }
---@settings { floatingdictionary_underline_darkness = { grid = 1, diagonal = 0.7, plain_underline = 1, fine_underline = 0 } }
+--@settings { floatingdictionary_underline_darkness = { grid = 1, diagonal = 0.75, plain_underline = 1, fine_underline = 0 } }
 return function(t)
     local ui = t:ui()
     local KO_ = require("gettext")
@@ -33,7 +33,7 @@ return function(t)
     if t.run == 2 then
         -- after a restart
         t:eq(highlight.saved_drawer, "grid", "the style picked for this book is still there")
-        t:check(select(2, row(open("Grid"), "Thickness")) == "Thickness: 1 px", "and so is its thickness")
+        t:check(select(2, row(open("Grid"), "Thickness")) == "Thickness: 10 px", "and so is its thickness")
         t:close_windows()
         ui:switchDocument(os.getenv("KO_HOME") .. "/books/second.epub")
         t:wait(1.5)
@@ -43,10 +43,10 @@ return function(t)
 
     -- What an earlier version saved.
     t:check(select(2, row(open("Grid"), "Darkness")) == "Darkness: 40 %", "an old default gives way to the new one")
-    t:check(select(2, row(open("Grid"), "Thickness")) == "Thickness: 3 px", "a pattern is never a solid block")
-    t:check(select(2, row(open("Diagonal"), "Darkness")) == "Darkness: 70 %", "a darkness the user picked stays")
-    t:check(select(2, row(open("Wavy underline"), "Thickness")) == "Thickness: 5 px", "a thickness the user picked stays")
-    t:check(select(2, row(open("Fine underline"), "Darkness")) == "Darkness: 10 %", "no style is invisible")
+    t:check(select(2, row(open("Grid"), "Thickness")) == "Thickness: 12 px", "a thickness the user picked stays")
+    t:check(select(2, row(open("Wavy underline"), "Thickness")) == "Thickness: 5 px", "whatever the style")
+    t:check(select(2, row(open("Diagonal"), "Darkness")) == "Darkness: 75 %", "and so does a darkness that was typed in")
+    t:check(select(2, row(open("Fine underline"), "Darkness")) == "Darkness: 0 %", "or one that hides the line")
     t:eq(t:get("floatingdictionary_underline_darkness"), nil, "the old settings are gone")
     t:close_windows()
 
@@ -83,7 +83,7 @@ return function(t)
     t:tap_row(menu, "Thickness")
     t:shot("thickness")
     set_number("▼", 2)
-    t:eq(select(2, row(menu, "Thickness")), "Thickness: 1 px", "the thickness is changed")
+    t:eq(select(2, row(menu, "Thickness")), "Thickness: 10 px", "the thickness is changed")
     t:tap_row(menu, "Darkness")
     set_number("▲", 2)
     t:eq(select(2, row(menu, "Darkness")), "Darkness: 60 %", "the darkness is changed")

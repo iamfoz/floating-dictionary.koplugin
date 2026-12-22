@@ -1,10 +1,11 @@
--- The review card never comes up with nothing to say: a word without an entry gives way to another one.
+-- Every saved word has its turn on the review card, also one that no dictionary has. A random word without an entry gives way
+-- to another one.
 return function(t)
     local plugin, WordReview, WordStore = t:plugin(), t:module("WordReview"), t:module("WordStore")
     plugin.review_popup_stack = {}
     t:set("floatingdictionary_wordreview_on_open", true)
 
-    local asked = {}
+    local asked, text = {}, nil
     local dictionary = t:ui().dictionary
     local startSdcv = dictionary.startSdcv
     dictionary.startSdcv = function(self, word, ...)
@@ -17,6 +18,7 @@ return function(t)
         t:wait(0.3)
         local card = plugin.review_popup_stack[#plugin.review_popup_stack]
         local word = card and (card.word or "?")
+        text = card and t:card_text(card)
         t:close_windows()
         return word, table.concat(asked, " ")
     end
@@ -27,14 +29,16 @@ return function(t)
         WordStore.add(t:ui(), "nosuchword", "A sentence.", "nosuchword")
     end
     local word, tried = review()
-    t:eq(word, nil, "nothing to show for a saved word that no dictionary has")
-    t:eq(tried, "nosuchword", "which is looked up once, not again and again")
+    t:eq(word, "nosuchword", "a saved word comes up even if no dictionary has it")
+    t:eq(text, "No definition found for \"nosuchword\".", "and the card says so")
+    t:eq(tried, "nosuchword", "after one attempt")
+    WordStore.removeAll()
     WordStore.add(t:ui(), "streams", "Some streams.", "streams")
-    for _ = 1, 4 do
-        t:eq(review(), "stream", "a word that has an entry is found, also in the plural")
-    end
+    review()
+    t:check(text:find("small narrow river", 1, true), "a word in the plural has its entry")
     dictionary.doc_disabled_dicts = { ["Rig English"] = true }
-    t:eq(review(), nil, "a dictionary that is off for this book is not asked")
+    review()
+    t:eq(text, "No definition found for \"streams\".", "a dictionary that is off for this book is not asked")
     dictionary.doc_disabled_dicts = nil
 
     -- The source of random words
@@ -44,12 +48,11 @@ return function(t)
         return drawn and { word = drawn }
     end
     t:set("floatingdictionary_wordreview_source_mode", "both")
-    WordStore.removeAll()
-    WordStore.add(t:ui(), "nosuchword", "A sentence.", "nosuchword")
-    draws = { "dog" }
+    draws = { "dog", "dog" }
     word, tried = review()
-    t:eq(word, "dog", "a random word comes in when the saved ones have no entry")
-    t:eq(tried, "nosuchword dog", "after one attempt at them")
+    t:eq(tried, "streams", "no random word as long as there are saved ones")
+    WordStore.removeAll()
+    t:eq(review(), "dog", "but one when there are none")
     t:set("floatingdictionary_wordreview_source_mode", "random")
     draws = { "empty", "ripe", "dog", "river" }
     word, tried = review()

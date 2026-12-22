@@ -562,10 +562,10 @@ function FloatingDictionary:closeEverything()
 	end
 end
 
--- True while the user is looking at the plain page: nothing is open over it and
--- no word is being selected.
+-- True while the user is looking at the plain page, or at the plain file browser:
+-- nothing is open over it and no word is being selected.
 function FloatingDictionary:isPageUndisturbed()
-	if not self.ui.document or self.ui.highlight and self.ui.highlight.hold_pos then
+	if self.ui.highlight and self.ui.highlight.hold_pos then
 		return false
 	end
 	local windows = UIManager._window_stack or {}
@@ -1989,11 +1989,17 @@ function FloatingDictionary:genOtherPluginsMenu()
 
 	self:getExternalActions()
 	local orderable = {}
-	local orderable_ids = {}
+	-- Their places on the card, where they can stand between its own buttons. "Move up" and "Move down" take a button past
+	-- one of those at each tap, but not past those of the card's own that are hidden: that would show nowhere.
+	local places, count = {}, 0
 	for _, action in ipairs(self:getOrderedActions()) do
-		if type(action.id) == "string" and action.id:sub(1, 4) == "ext:" then
+		local is_from_plugin = action.kind == "external_button"
+		if is_from_plugin then
 			table.insert(orderable, action)
-			orderable_ids[action.id] = true
+		end
+		if is_from_plugin or self:isActionVisible(action.id) then
+			count = count + 1
+			places[action.id] = count
 		end
 	end
 
@@ -2032,7 +2038,7 @@ function FloatingDictionary:genOtherPluginsMenu()
 		end,
 		keep_menu_open = true,
 		callback = function(touchmenu_instance)
-			self:moveAction(self._other_plugin_selected, -1, orderable_ids)
+			self:moveAction(self._other_plugin_selected, -1, places)
 			refresh(touchmenu_instance)
 		end,
 	})
@@ -2043,7 +2049,7 @@ function FloatingDictionary:genOtherPluginsMenu()
 		end,
 		keep_menu_open = true,
 		callback = function(touchmenu_instance)
-			self:moveAction(self._other_plugin_selected, 1, orderable_ids)
+			self:moveAction(self._other_plugin_selected, 1, places)
 			refresh(touchmenu_instance)
 		end,
 	})
@@ -2087,12 +2093,12 @@ function FloatingDictionary:genOtherPluginsMenu()
 		end,
 	})
 
-	for pos, action in ipairs(orderable) do
+	for __, action in ipairs(orderable) do
 		local action_id = action.id
 		table.insert(items, {
 			text_func = function()
 				local visibility = self:isActionVisible(action_id) and _("shown") or _("hidden")
-				return T("%1. %2 (%3)", pos, action.label, visibility)
+				return T("%1. %2 (%3)", places[action_id], action.label, visibility)
 			end,
 			radio = true,
 			checked_func = function()
@@ -3226,16 +3232,19 @@ function FloatingDictionary:restartSelection(ges)
 	return true
 end
 
--- Whether KOReader's own dictionary window is open. To become larger, when two
--- fingers are spread on it, it looks its word up once more, for a new window that
--- has not started yet.
+-- To become larger, when two fingers are spread on it, KOReader's dictionary
+-- window looks its word up once more, for a new window that has not started yet.
+local function isWindowGrowing()
+	local request = require("ui/widget/dictquicklookup").temp_large_window_request
+	return request ~= nil and request.dict_index ~= nil
+end
+
+-- Whether KOReader's own dictionary window is open.
 function FloatingDictionary:isDictionaryWindowOpen()
-	local DictQuickLookup = require("ui/widget/dictquicklookup")
-	local request = DictQuickLookup.temp_large_window_request
-	if request and request.dict_index then
+	if isWindowGrowing() then
 		return true
 	end
-	for _i, window in ipairs(DictQuickLookup.window_list) do
+	for _i, window in ipairs(require("ui/widget/dictquicklookup").window_list) do
 		if not window.is_wiki then
 			return true
 		end
@@ -3291,15 +3300,16 @@ function FloatingDictionary:patchDictionary()
 		-- multi-word phrase has no matching dictionary headword at all
 		-- (results is nil/empty).
 		--
-		-- Only for a selection made in the book. KOReader hands its highlight
-		-- module to the lookup in that case, and not for a word that was
-		-- typed or picked in a footnote or a definition: there is nothing to
-		-- highlight or annotate then.
+		-- For a word that was typed, or picked in a footnote or an article, there
+		-- is nothing to highlight or annotate, but the word can be saved or
+		-- translated. The same goes for a word in KOReader's own window while the
+		-- card is turned off. A word in a definition on the card has the buttons
+		-- of the card.
 		--
 		-- Shown right after the card or KOReader's window, which it has to stand
 		-- beside, and not any later: a tap may have closed the look-up by then.
-		local has_small_menu = dict_self.highlight ~= nil and not plugin.pending_cascade_step
-			and not plugin:isDictionaryWindowOpen() and plugin:isSmallMenuEnabled()
+		local has_small_menu = plugin:isSmallMenuEnabled() and not plugin.pending_cascade_step
+			and not isWindowGrowing() and not (plugin.enabled and plugin:isDictionaryWindowOpen())
 		local function addSmallMenu(...)
 			if has_small_menu then
 				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
@@ -3619,7 +3629,8 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		end
 		table.insert(actions, {
 			text = button_text,
-			disabled = plugin_button and plugin_button.is_disabled,
+			disabled = plugin_button and plugin_button.is_disabled
+				or not selected and (action_id == ACTION_HIGHLIGHT or action_id == SMALL_MENU_ACTION_ADD_NOTE),
 			callback = function()
 				plugin:runSmallMenuAction(action_id, dict_self, lookup)
 			end,
@@ -3630,7 +3641,11 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		add_action(action_id)
 	end
 
-	if #actions == 0 then
+	local is_useful = false
+	for _i, action in ipairs(actions) do
+		is_useful = is_useful or not action.disabled
+	end
+	if not is_useful then
 		return false
 	end
 
@@ -4355,11 +4370,11 @@ function FloatingDictionary:getDictionariesOfBook()
 end
 
 -- What the dictionaries say about a word, without showing anything: the entries as a look-up in the book would get
--- them, or nil. Asks the dictionaries that are switched on for this book. "rivers" is answered with "river", but not
--- "ripe", which happens to look like it.
-function FloatingDictionary:findEntries(word)
+-- them, or nil. Asks the dictionaries that are switched on for this book, or all of them for a word of another one.
+-- "rivers" is answered with "river", but not "ripe", which happens to look like it.
+function FloatingDictionary:findEntries(word, is_of_another_book)
 	local dictionary = self.ui.dictionary
-	local names = self:getDictionariesOfBook()
+	local names = is_of_another_book and self:getDictionaryOrderSetting() or self:getDictionariesOfBook()
 	if #names == 0 then
 		return nil -- to KOReader, an empty list means all of them
 	end
@@ -4383,7 +4398,7 @@ function FloatingDictionary:findEntries(word)
 	if #entries == 0 then
 		-- Most dictionaries have "don't", which KOReader makes of the "don’t" of a book when it looks a word up.
 		local plain = word:gsub("’", "'")
-		return plain ~= word and self:findEntries(plain) or nil
+		return plain ~= word and self:findEntries(plain, is_of_another_book) or nil
 	end
 
 	-- KOReader prepares entries for its window (style sheets, markup in dictionaries of plain text) with a function

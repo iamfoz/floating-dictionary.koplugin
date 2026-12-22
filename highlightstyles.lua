@@ -40,27 +40,27 @@ local HighlightStyles = {}
 
 -- The styles, in the order of the menus.
 --   stock      the closest of KOReader's own styles
---   thickness  of the lines or dots, in pixels. Patterns repeat every 6 or 7
---              pixels, so they get no thicker than 3
---   darkness   from 0.1 to 1. Patterns lie across the letters: they start light
+--   thickness  of the lines or dots, in pixels. Patterns repeat every 6 to 12
+--              pixels, and run together if they are thicker than that
+--   darkness   from 0 to 1. Patterns lie across the letters: they start light
 --   fill       how strong a solid fill is: in grey, in colour, and in colour on
 --              the black page of night mode
 local STYLES = {
-	{ id = "crosshatch",       stock = "lighten",    thickness = 1, max_thickness = 3,  darkness = 0.5 },
-	{ id = "dash_underline",   stock = "underscore", thickness = 2, max_thickness = 20, darkness = 1 },
-	{ id = "diagonal",         stock = "lighten",    thickness = 2, max_thickness = 3,  darkness = 0.4 },
-	{ id = "dotted_fill",      stock = "lighten",    thickness = 2, max_thickness = 3,  darkness = 0.6 },
-	{ id = "dotted_underline", stock = "underscore", thickness = 2, max_thickness = 20, darkness = 1 },
-	{ id = "double_underline", stock = "underscore", thickness = 2, max_thickness = 20, darkness = 1 },
-	{ id = "fine_underline",   stock = "underscore", thickness = 1, max_thickness = 20, darkness = 1 },
-	{ id = "grid",             stock = "lighten",    thickness = 2, max_thickness = 3,  darkness = 0.4 },
-	{ id = "outline_thick",    stock = "lighten",    thickness = 3, max_thickness = 20, darkness = 1 },
-	{ id = "plain_underline",  stock = "underscore", thickness = 2, max_thickness = 20, darkness = 1 },
+	{ id = "crosshatch",       stock = "lighten",    thickness = 1, darkness = 0.5 },
+	{ id = "dash_underline",   stock = "underscore", thickness = 2, darkness = 1 },
+	{ id = "diagonal",         stock = "lighten",    thickness = 2, darkness = 0.4 },
+	{ id = "dotted_fill",      stock = "lighten",    thickness = 2, darkness = 0.6 },
+	{ id = "dotted_underline", stock = "underscore", thickness = 2, darkness = 1 },
+	{ id = "double_underline", stock = "underscore", thickness = 2, darkness = 1 },
+	{ id = "fine_underline",   stock = "underscore", thickness = 1, darkness = 1 },
+	{ id = "grid",             stock = "lighten",    thickness = 2, darkness = 0.4 },
+	{ id = "outline_thick",    stock = "lighten",    thickness = 3, darkness = 1 },
+	{ id = "plain_underline",  stock = "underscore", thickness = 2, darkness = 1 },
 	{ id = "solid_light",      stock = "lighten",    fill = { grey = 0.12, colour = 0.4,  night = 0.25 } },
 	{ id = "solid_medium",     stock = "lighten",    fill = { grey = 0.35, colour = 0.75, night = 0.45 } },
-	{ id = "thick_underline",  stock = "underscore", thickness = 4, max_thickness = 20, darkness = 1 },
-	{ id = "wavy_fill",        stock = "lighten",    thickness = 1, max_thickness = 3,  darkness = 0.6 },
-	{ id = "wavy_underline",   stock = "underscore", thickness = 2, max_thickness = 20, darkness = 1 },
+	{ id = "thick_underline",  stock = "underscore", thickness = 4, darkness = 1 },
+	{ id = "wavy_fill",        stock = "lighten",    thickness = 1, darkness = 0.6 },
+	{ id = "wavy_underline",   stock = "underscore", thickness = 2, darkness = 1 },
 }
 
 local STYLE_BY_ID, STOCK_STYLE = {}, {}
@@ -100,8 +100,8 @@ local SETTING_DARKNESS = "floatingdictionary_highlight_darkness"
 local SETTING_DEFAULT_STYLE = "floatingdictionary_highlight_default_style"
 local KOREADER_DEFAULT_STYLE = "highlight_drawing_style"
 
-local MIN_THICKNESS = 1
-local MIN_DARKNESS, MAX_DARKNESS = 0.1, 1
+local MIN_THICKNESS, MAX_THICKNESS = 1, 20
+local MIN_DARKNESS, MAX_DARKNESS = 0, 1
 
 local function getSaved(setting, style)
 	local saved = G_reader_settings:readSetting(setting)
@@ -123,7 +123,7 @@ end
 
 local function getThickness(style)
 	local value = getSaved(SETTING_THICKNESS, style) or style.thickness
-	return math.max(MIN_THICKNESS, math.min(style.max_thickness, math.floor(value + 0.5)))
+	return math.max(MIN_THICKNESS, math.min(MAX_THICKNESS, math.floor(value + 0.5)))
 end
 
 local function setThickness(style, value)
@@ -136,11 +136,11 @@ local function getDarkness(style)
 end
 
 local function setDarkness(style, value)
-	value = math.floor(value * 10 + 0.5) / 10
+	value = math.floor(value * 100 + 0.5) / 100
 	save(SETTING_DARKNESS, style, value ~= style.darkness and value or nil)
 end
 
--- Up to 6.3 the values of all styles were saved as soon as one was changed. What
+-- Up to 6.2.4 the values of all styles were saved as soon as one was changed. What
 -- equals the default of that time was not picked by anybody.
 local function takeOverOldSettings()
 	local old = G_reader_settings:readSetting("floatingdictionary_fancy_highlight_thickness")
@@ -148,7 +148,7 @@ local function takeOverOldSettings()
 		for _i, style in ipairs(STYLES) do
 			local value = tonumber(old[style.id])
 			if value and style.thickness then
-				setThickness(style, math.max(MIN_THICKNESS, math.min(style.max_thickness, value)))
+				setThickness(style, math.max(MIN_THICKNESS, math.min(MAX_THICKNESS, value)))
 			end
 		end
 	end
@@ -241,14 +241,14 @@ local PATTERNS = {
 		return (column + row) % 7 < thickness
 	end },
 	dotted_fill = { w = 6, h = 6, isInked = function(column, row, thickness)
-		return column >= 3 and column < 3 + thickness and row >= 3 and row < 3 + thickness
+		return (column - 3) % 6 < thickness and (row - 3) % 6 < thickness
 	end },
 	grid = { w = 7, h = 7, isInked = function(column, row, thickness)
 		return column < thickness or row < thickness
 	end },
 	wavy_fill = { w = 2 * WAVE_WIDTH, h = 3 * WAVE_HEIGHT, isInked = function(column, row, thickness)
 		local top = WAVE_HEIGHT + getWaveOffset(column)
-		return row >= top and row < top + thickness
+		return (row - top) % (3 * WAVE_HEIGHT) < thickness
 	end },
 }
 
@@ -732,14 +732,14 @@ end
 local function showDarknessDialog(ui, style, name, touchmenu_instance)
 	UIManager:show(SpinWidget:new{
 		title_text = T(_("%1 darkness"), name),
-		info_text = _("How dark this style is drawn, from 0.1 (very light) to 1 (solid)."),
+		info_text = _("How dark this style is drawn, from 0 (very light) to 1 (solid)."),
 		value = getDarkness(style),
 		value_min = MIN_DARKNESS,
 		value_max = MAX_DARKNESS,
 		value_step = 0.1,
 		value_hold_step = 0.2,
 		default_value = style.darkness,
-		precision = "%.1f",
+		precision = "%.2f", -- any value can be typed in
 		ok_text = _("Set"),
 		cancel_text = _("Close"),
 		callback = function(spin)
@@ -753,10 +753,10 @@ end
 local function showThicknessDialog(ui, style, name, touchmenu_instance)
 	UIManager:show(SpinWidget:new{
 		title_text = T(_("%1 thickness"), name),
-		info_text = T(_("Line thickness in pixels (%1-%2)."), MIN_THICKNESS, style.max_thickness),
+		info_text = T(_("Line thickness in pixels (%1-%2)."), MIN_THICKNESS, MAX_THICKNESS),
 		value = getThickness(style),
 		value_min = MIN_THICKNESS,
-		value_max = style.max_thickness,
+		value_max = MAX_THICKNESS,
 		value_step = 1,
 		value_hold_step = 4,
 		default_value = style.thickness,

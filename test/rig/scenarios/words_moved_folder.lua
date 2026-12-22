@@ -1,5 +1,5 @@
 --@settings { ["floatingdictionary_wordreview_on_open"] = false, ["floatingdictionary_save_destination"] = "word_review" }
--- A folder of books is renamed, or copied to the device again: the words that versions up to 6.3 left beside the books
+-- A folder of books is renamed, or copied to the device again: the words that versions up to 6.2.4 left beside the books
 -- turn up in a new place. They are the same words, not new ones.
 return function(t)
     local words = t:load("words")(t)

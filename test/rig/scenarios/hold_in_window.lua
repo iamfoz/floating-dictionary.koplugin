@@ -29,7 +29,7 @@ return function(t)
     t:wait(0.6)
     t:check(#looked_up == 1 and t:top() ~= window, "a word of the window is looked up: " .. tostring(looked_up[1]))
 
-    local top = t:card() and t:card().container.dimen or t:top().dict_frame.dimen
+    local top = t:card() and t:card().container.dimen or ui.dictionary.dict_window.dict_frame.dimen
     local y = top.y - 35 > area.y + 20 and top.y - 35 or top.y + top.h + 40
     if y < area.y + area.h - 20 then -- there the window can still be seen
         t:hold(area.x + area.w * 0.35, y)

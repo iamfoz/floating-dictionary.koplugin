@@ -1,4 +1,4 @@
--- Saved words for the scenarios about Word Review: the files that versions up to 6.3 kept them in, and the list as the
+-- Saved words for the scenarios about Word Review: the files that versions up to 6.2.4 kept them in, and the list as the
 -- reader sees it.
 --     local words = t:load("words")(t)
 local DocSettings = require("docsettings")
@@ -49,7 +49,7 @@ return function(t)
         return t:ui()
     end
 
-    -- What a version up to 6.3 has written for a book: { { "river", "The river ran.", mastered = true }, … }
+    -- What a version up to 6.2.4 has written for a book: { { "river", "The river ran.", mastered = true }, … }
     function words.old_file(book, list, location, time)
         local entries = {}
         for i, item in ipairs(list) do

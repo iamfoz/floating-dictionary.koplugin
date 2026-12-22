@@ -6,7 +6,7 @@
 local Geom = require("ui/geometry")
 local Screen = require("device").screen
 
--- The part of the card above the definition. (Up to version 6.3: the first line of the page with the definition.)
+-- The part of the card above the definition. (Up to version 6.2.4: the first line of the page with the definition.)
 local function heading_box(t)
     local card = t:card()
     local top, body = card.container.dimen, card.htmlwidget.htmlbox_widget.dimen

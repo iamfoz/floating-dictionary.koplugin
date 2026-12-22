@@ -78,7 +78,7 @@ function PluginButtons.find(window, is_for_settings)
 				is_enabled = ask(spec.enable_func, window)
 			end
 			add({
-				label = spec.text_func and ask(spec.text_func, window) or spec.text or spec.menu_text,
+				label = spec.text_func and ask(spec.text_func, window) or spec.text or spec.menu_text or id,
 				is_disabled = is_enabled == false,
 				callback = function()
 					return spec.callback(window)
@@ -105,7 +105,7 @@ function PluginButtons.find(window, is_for_settings)
 	for _, row in ipairs(rows) do
 		for _, spec in ipairs(type(row) == "table" and row or {}) do
 			if type(spec) == "table" and spec.callback and not is_from_koreader[spec] then
-				local label = spec.text_func and ask(spec.text_func) or spec.text
+				local label = spec.text_func and ask(spec.text_func) or spec.text or spec.id -- some only have an icon
 				local is_enabled = spec.enabled
 				if spec.enabled_func then
 					is_enabled = ask(spec.enabled_func)

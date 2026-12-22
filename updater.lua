@@ -529,7 +529,7 @@ function Updater.checkForUpdates()
 	if installed_version then
 		return askForRestart()
 	end
-	-- What version 6.3.1 and older left in the settings folder.
+	-- What version 6.2.4 and older left in the settings folder.
 	for _i, name in ipairs{ "update_cache.json", "update_cache_beta.json", "update.zip" } do
 		os.remove(DataStorage:getSettingsDir() .. "/floatingdictionary_" .. name)
 	end

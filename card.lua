@@ -588,11 +588,12 @@ function Card:init()
 	local content_width = math.max(MIN_CONTENT_WIDTH, inner_width - layout.content_padding_left - layout.content_padding_right)
 	local em = Screen:scaleBySize(self.font_size) -- the height of the letters of the definition
 
-	-- As tall as the reader allows, but not over the selected text.
+	-- As tall as the reader allows, but not over the selected text, unless more than half of the screen is asked for: that
+	-- cannot leave a word in the middle free.
 	local gap = Screen:scaleBySize(8) -- between the card and the text
 	local text_top, text_bottom = getSelectedArea(self.boxes)
 	local max_height = math.floor(screen_height * self.card_height_ratio) - edge_margin
-	if text_top and not self.center_on_screen then
+	if text_top and not self.center_on_screen and self.card_height_ratio <= 0.5 then
 		max_height = math.min(max_height,
 			(self.anchor_top and text_top or screen_height - text_bottom) - gap - edge_margin)
 	end
@@ -685,6 +686,7 @@ function Card:init()
 	local rows = VerticalGroup:new({ align = "left", above })
 	addRow(rows, self.htmlwidget)
 	table.insert(rows, below)
+	table.insert(rows, HorizontalSpan:new({ width = inner_width })) -- nothing else reaches the edge if there is no button
 	self.container = FrameContainer:new({
 		background = Blitbuffer.COLOR_WHITE,
 		bordersize = frame_border,
@@ -1684,8 +1686,9 @@ function SmallMenu:moveAside(neighbour)
 	end
 	local min, max_x, max_y = self.margin, Screen:getWidth() - self.margin - width, Screen:getHeight() - self.margin - height
 	local top, bottom, left, right = getSelectedArea(self.boxes)
-	if not top then
-		top, bottom, left, right = min, min, 0, Screen:getWidth()
+	if not top then -- a word that was typed: right beside the window
+		local area = neighbour or { x = 0, y = min, w = Screen:getWidth(), h = 0 }
+		top, bottom, left, right = area.y, area.y + area.h, area.x, area.x + area.w
 	end
 
 	local gap = Screen:scaleBySize(8) -- less if it does not fit otherwise

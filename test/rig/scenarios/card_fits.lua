@@ -2,7 +2,8 @@
 --@variants classic kobo kindle
 --@settings { ["floatingdictionary_small_menu_enabled"] = false }
 -- The card is as tall as its definition: a short one is all there, a long one gets the height the reader allows, two
--- lines of it are always visible, and the word in the book is never covered.
+-- lines of it are always visible, and the word in the book is not covered. Only a reader who allows more than half of the
+-- screen gets that much of it wherever the word is.
 local Geom = require("ui/geometry")
 local Screen = require("device").screen
 
@@ -71,17 +72,28 @@ return function(t)
     end
     t:set("floatingdictionary_popup_font_size", 20)
 
-    t:set("floatingdictionary_card_height_ratio", 0.7)
-    for _, mode in ipairs({ "near_word", "screen_edge" }) do
-        t:set("floatingdictionary_popup_position_mode", mode)
-        for _, at in ipairs({ 0.1, 0.33, 0.45, 0.6, 0.9 }) do
-            local word = Geom:new{ x = 300, y = math.floor(height * at), w = 90, h = math.floor(height / 27) }
-            t:show_entry("<p>" .. ("some words of a long definition "):rep(80) .. "</p>", { boxes = { word } })
-            local card = t:card().container.dimen
-            t:check(card.y + card.h <= word.y or card.y >= word.y + word.h,
-                ("%s, word at %d %% of the page: the card leaves it visible"):format(mode, at * 100))
-            t:check(card.y >= 0 and card.y + card.h <= height, "and is on the screen")
-            t:close_card()
+    for _, ratio in ipairs({ 0.5, 0.7 }) do
+        t:set("floatingdictionary_card_height_ratio", ratio)
+        for _, mode in ipairs({ "near_word", "screen_edge" }) do
+            t:set("floatingdictionary_popup_position_mode", mode)
+            for _, at in ipairs({ 0.1, 0.33, 0.45, 0.6, 0.9 }) do
+                local word = Geom:new{ x = 300, y = math.floor(height * at), w = 90, h = math.floor(height / 27) }
+                t:show_entry("<p>" .. ("some words of a long definition "):rep(80) .. "</p>", { boxes = { word } })
+                local card = t:card().container.dimen
+                local name = ("%s, %d %% of the screen, word at %d %%: "):format(mode, ratio * 100, at * 100)
+                local is_free = card.y + card.h <= word.y or card.y >= word.y + word.h
+                if ratio == 0.5 or at == 0.1 or at == 0.9 then
+                    t:check(is_free, name .. "the card leaves the word visible")
+                else
+                    t:check(card.h > height * 0.7 * 0.9, name .. "the card is as tall as the reader allows")
+                end
+                t:check(card.y >= 0 and card.y + card.h <= height, name .. "it is on the screen")
+                t:close_card()
+            end
         end
+        t:show_entry("<p>a wide stream</p>", { boxes = { Geom:new{ x = 300, y = height * 0.45, w = 90, h = height / 27 } } })
+        local card = t:card().container.dimen
+        t:check(card.y >= height * 0.45 + height / 27 or card.y + card.h <= height * 0.45, "a short entry never hides the word")
+        t:close_card()
     end
 end

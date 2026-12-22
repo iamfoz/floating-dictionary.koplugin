@@ -242,7 +242,7 @@ function t:card_shows(text)
     return card ~= nil and card.html_body:find(text, 1, true) ~= nil
 end
 
--- The headword of the card on top. (Up to version 6.3, the heading was part of the page with the definition.)
+-- The headword of the card on top. (Up to version 6.2.4, the heading was part of the page with the definition.)
 function t:card_word()
     local card = self:card()
     return card and (card.word or card.html_body:match('class="floatingdictionary%-word">([^<]*)'))
@@ -423,7 +423,7 @@ function t:saved_words()
         end
         return {}
     end
-    -- versions up to 6.3
+    -- versions up to 6.2.4
     file = require("docsettings"):getSidecarDir(ui.document.file) .. "/wordreview_history.lua"
     return lfs.attributes(file) and dofile(file).words or {}
 end
@@ -566,7 +566,7 @@ function t:action_button(id)
     if card and card.buttons then
         return card.buttons[id]
     end
-    -- up to version 6.3
+    -- up to version 6.2.4
     local index, label, n = nil, nil, 0
     for i, action in ipairs(self:plugin():getVisibleActions()) do
         if action.id == id then

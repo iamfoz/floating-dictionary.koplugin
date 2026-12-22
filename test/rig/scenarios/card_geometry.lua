@@ -45,4 +45,15 @@ return function(t)
             t:wait(0.3)
         end
     end
+
+    -- without any button, nothing but the frame reaches both edges
+    t:set("floatingdictionary_popup_style", "classic")
+    t:set("floatingdictionary_popup_border_thickness", 2)
+    t:set("floatingdictionary_visible_actions", { nav_prev = false, highlight = false, search_book = false, wikipedia = false,
+        vocabulary = false, translate = false, nav_next = false })
+    t:hold(t:word_box("set"))
+    t:wait(0.6)
+    t:shot("no_buttons")
+    local card, margin = t:plugin().current_popup.container.dimen, Screen:scaleBySize(margins.classic)
+    t:eq(Screen:getWidth() - card.x - card.w, margin, "without any button: right margin")
 end

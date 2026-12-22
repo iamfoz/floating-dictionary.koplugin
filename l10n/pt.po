@@ -256,8 +256,8 @@ msgstr "Realçar"
 msgid "Highlight styles"
 msgstr "Estilos de realce"
 
-msgid "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
-msgstr "Intensidade com que este estilo é desenhado, de 0.1 (muito claro) a 1 (sólido)."
+msgid "How dark this style is drawn, from 0 (very light) to 1 (solid)."
+msgstr "Intensidade com que este estilo é desenhado, de 0 (muito claro) a 1 (sólido)."
 
 msgid "Installing…"
 msgstr "A instalar…"

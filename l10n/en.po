@@ -256,8 +256,8 @@ msgstr "Highlight"
 msgid "Highlight styles"
 msgstr "Highlight styles"
 
-msgid "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
-msgstr "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
+msgid "How dark this style is drawn, from 0 (very light) to 1 (solid)."
+msgstr "How dark this style is drawn, from 0 (very light) to 1 (solid)."
 
 msgid "Installing…"
 msgstr "Installing…"
