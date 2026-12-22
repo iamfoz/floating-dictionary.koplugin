@@ -1,6 +1,6 @@
 -- An update is installed as a whole or not at all, whatever is wrong with the download, the package or
 -- the disk; and it keeps what the reader has put into the plugin's folder.
---@variants complete packed_by_github packed_on_a_mac cut_off cut_between_files wrong_checksum other_plugin syntax_error link full_disk full_disk_at_the_end not_newer git_checkout linked_folder cancelled
+--@variants complete packed_by_github packed_on_a_mac cut_off cut_between_files wrong_checksum other_plugin syntax_error link full_disk full_disk_at_the_end not_newer git_checkout cancelled
 --@expect FloatingDictionary: no update
 return function(t)
     local lfs = require("libs/libkoreader-lfs")
@@ -78,6 +78,10 @@ return function(t)
         local LUPA = "floatingdictionary-images/LUPA.svg"
         newer[LUPA] = "<svg><!-- by the reader --></svg>"
         github.write(folder .. "/" .. LUPA, newer[LUPA])
+        -- An icon that is named after its button is in a folder of its own, which is not part of any version.
+        lfs.mkdir(folder .. "/icons")
+        newer["icons/highlight.svg"] = "<svg/>"
+        github.write(folder .. "/icons/highlight.svg", "<svg/>")
         local text = update()
         t:check(text:find("updated to 9.9.9", 1, true), "the update is installed")
         t:shot("installed")
@@ -203,12 +207,6 @@ return function(t)
         github.serve{ zip = github.pack(newer) }
         expect_refusal("Please update it by hand", "a checkout")
         t:eq(github.count_requests(), 1, "nothing is downloaded")
-
-    elseif t.variant == "linked_folder" then
-        os.rename(folder, t.out .. "/elsewhere")
-        lfs.link(t.out .. "/elsewhere", folder, true)
-        github.serve{ zip = github.pack(newer) }
-        expect_refusal("Please update it by hand", "a link")
 
     elseif t.variant == "cancelled" then
         local release = github.serve{ zip = github.pack(newer) }

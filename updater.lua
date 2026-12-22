@@ -24,10 +24,13 @@ local REPOSITORY = "iamfoz/floating-dictionary.koplugin"
 -- Attached to each release; tools/build_release.sh makes it. A release without it
 -- still works: GitHub packs the files of every release itself.
 local PACKAGE = "floatingdictionary.koplugin.zip"
--- Readers put their own button icons in here.
-local ICON_FOLDER = "floatingdictionary-images"
+-- Readers put their own button icons in here: icons to choose from, or one that is
+-- named after its button.
+local ICON_FOLDERS = { "floatingdictionary-images", "icons" }
 
+-- Where the plugin is. If its folder is a link, the one it leads to is updated.
 local plugin_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$")
+plugin_dir = ffiUtil.realpath(plugin_dir) or plugin_dir
 
 local Updater = {}
 
@@ -361,17 +364,19 @@ local function install(zip_path, work_folder)
 
 	-- The icons stay as they are: any of them can be the reader's own, also one that
 	-- has the name of ours.
-	local icons, new_icons = plugin_dir .. "/" .. ICON_FOLDER, new .. "/" .. ICON_FOLDER
-	if lfs.attributes(icons, "mode") == "directory" then
-		lfs.mkdir(new_icons)
-		for name in lfs.dir(icons) do
-			local from, to = icons .. "/" .. name, new_icons .. "/" .. name
-			if lfs.attributes(from, "mode") == "file" then
-				local err = ffiUtil.copyFile(from, to)
-				if err or lfs.attributes(to, "size") ~= lfs.attributes(from, "size") then
-					return nil, T(_("The new version could not be written (%1)."), err or to)
+	for _i, folder in ipairs(ICON_FOLDERS) do
+		local icons, new_icons = plugin_dir .. "/" .. folder, new .. "/" .. folder
+		if lfs.attributes(icons, "mode") == "directory" then
+			lfs.mkdir(new_icons)
+			for name in lfs.dir(icons) do
+				local from, to = icons .. "/" .. name, new_icons .. "/" .. name
+				if lfs.attributes(from, "mode") == "file" then
+					local err = ffiUtil.copyFile(from, to)
+					if err or lfs.attributes(to, "size") ~= lfs.attributes(from, "size") then
+						return nil, T(_("The new version could not be written (%1)."), err or to)
+					end
+					table.insert(files, to)
 				end
-				table.insert(files, to)
 			end
 		end
 	end
@@ -402,8 +407,8 @@ local function getObstacle()
 	if not pcall(require, "ffi/archiver") then -- v2025.04 and older
 		return _("This version of KOReader cannot unpack updates. Please update KOReader, or install the new version by hand.")
 	end
-	if lfs.symlinkattributes(plugin_dir, "mode") == "link" or lfs.attributes(plugin_dir .. "/.git") then
-		return _("The folder of the plugin is a link or a Git checkout. Please update it by hand.")
+	if lfs.attributes(plugin_dir .. "/.git") then
+		return _("The folder of the plugin is a Git checkout. Please update it by hand.")
 	end
 end
 

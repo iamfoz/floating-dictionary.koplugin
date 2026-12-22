@@ -559,8 +559,8 @@ msgstr "Los archivos de esta publicación son los de la versión %1."
 msgid "The folder of the plugin cannot be written to."
 msgstr "No se puede escribir en la carpeta del complemento."
 
-msgid "The folder of the plugin is a link or a Git checkout. Please update it by hand."
-msgstr "La carpeta del complemento es un enlace o una copia de trabajo de Git. Actualízala a mano."
+msgid "The folder of the plugin is a Git checkout. Please update it by hand."
+msgstr "La carpeta del complemento es una copia de trabajo de Git. Actualízala a mano."
 
 msgid "The new version could not be written (%1)."
 msgstr "No se pudo escribir la nueva versión (%1)."

@@ -559,8 +559,8 @@ msgstr "The files of this release are those of version %1."
 msgid "The folder of the plugin cannot be written to."
 msgstr "The folder of the plugin cannot be written to."
 
-msgid "The folder of the plugin is a link or a Git checkout. Please update it by hand."
-msgstr "The folder of the plugin is a link or a Git checkout. Please update it by hand."
+msgid "The folder of the plugin is a Git checkout. Please update it by hand."
+msgstr "The folder of the plugin is a Git checkout. Please update it by hand."
 
 msgid "The new version could not be written (%1)."
 msgstr "The new version could not be written (%1)."
