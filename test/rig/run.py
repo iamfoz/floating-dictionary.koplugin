@@ -48,6 +48,7 @@ def prepare(source, home, args):
         assets.make_dictionaries(home + "/data/dict/rig")
     assets.make_book(home + "/books/rig.epub")
     assets.make_book(home + "/books/second.epub", "Second Book", "rig-2")
+    assets.make_pdf(home + "/books/rig.pdf")
     settings = [
         "color_rendering = true",
         "quickstart_shown_version = 209912010000",

@@ -15,6 +15,7 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local Notification = require("ui/widget/notification")
+local userpatch = require("userpatch")
 -- The plugin's own modules. KOReader keeps the modules of all plugins in one
 -- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
 -- without looking at theirs, and theirs are put back afterwards.
@@ -52,13 +53,22 @@ local Screen = Device.screen
 -- nil, making the animations toggle silently no-op).
 local SETTING_ANIMATIONS_ENABLED = "floatingdictionary_animations_enabled"
 
+-- There is a new FloatingDictionary instance for every book, but the patches to
+-- KOReader's dictionary are installed once per run of KOReader. What they need is
+-- kept here.
+--
 -- Buttons registered by other plugins (e.g. X-Ray) via the modern
--- ReaderDictionary:addToDictButtons API, keyed by spec.id. Shared at
--- module level (not per FloatingDictionary instance) because the patch in
--- patchDictionary() below is only ever installed once per app run, same
--- reasoning as fastdict_shared further down this file. Read by
+-- ReaderDictionary:addToDictButtons API, keyed by spec.id. Read by
 -- discoverExternalButtons(), written by the addToDictButtons patch.
 local modern_plugin_buttons_shared = {}
+
+-- See patchFastDict().
+local fastdict_shared = {
+	engine = nil,
+	orig_rawSdcv = nil,
+	session_disabled = false,
+	no_look_alikes = false, -- during a look-up that has no use for words that are only spelt like the one asked for
+}
 
 -- =============================================================================
 -- Embedded page-turn "wipe" animation (adapted from the standalone
@@ -76,7 +86,6 @@ local FloatingDictAnim = {}
 if not UIManager._floatingdictionary_repaint_patched then
 	UIManager._floatingdictionary_repaint_patched = true
 
-	local userpatch = require("userpatch")
 	local dbg = require("dbg")
 
 	-- Framebuffer snapshot + explicit swipe-state setters, same as the patch.
@@ -395,7 +404,7 @@ local SETTING_CARD_HEIGHT_RATIO = "floatingdictionary_card_height_ratio"
 -- selection is. The small "Highlight/Add Note" menu is NOT affected: it
 -- always stays next to the selection. Both
 -- modes still pick top vs. bottom automatically based on which half of the
--- screen the selection is in (see shouldAnchorTop) -- this setting only
+-- screen the selection is in (see Card.hasMoreRoomAbove) -- this setting only
 -- controls how close to the selection the card lands within that chosen
 -- side. "near_word" (default) is the newer hug-the-selection behavior;
 -- "screen_edge" restores the older, simpler edge-anchored placement for
@@ -583,47 +592,6 @@ end
 -- (2+ words) rather than a single dictionary-lookup word.
 local function isPhraseSelection(text)
 	return countSelectionWords(text) > 1
-end
-
--- Decides whether a floating card anchored to the selection should float
--- near the top of the screen instead of the bottom. This matters when the
--- highlighted selection sits in the lower part of the screen: a
--- bottom-anchored card would land right on top of the very text the user
--- just selected. Used both by the dictionary definition popup and by
--- the small menu (the Highlight/Add Note card for a phrase selection),
--- which anchors to the *opposite* edge from whichever edge this returns for
--- the dictionary card, so the two never overlap.
---
--- Lives here, next to isPhraseSelection/countSelectionWords, rather than
--- near where it's actually consumed further down the file: it only depends
--- on Screen (already a module-level local at the very top of the file), and
--- showFloatingActionMenuForSelection -- defined well above showPreview --
--- already needs to call it. A Lua `local function` is only visible after its
--- own declaration, so it has to sit above every call site, not just above
--- the one (showPreview) it originally shipped next to.
-local function shouldAnchorTop(boxes)
-	if type(boxes) ~= "table" or #boxes == 0 then
-		return false
-	end
-
-	local selection_bottom
-	for _, box in ipairs(boxes) do
-		if type(box) == "table" and box.y and box.h then
-			local box_bottom = box.y + box.h
-			if not selection_bottom or box_bottom > selection_bottom then
-				selection_bottom = box_bottom
-			end
-		end
-	end
-
-	if not selection_bottom then
-		return false
-	end
-
-	-- If the selection's lowest edge is already past the screen midpoint,
-	-- a bottom-anchored card (which sits in that same lower half) would
-	-- very likely cover it. Anchor to the top instead in that case.
-	return selection_bottom > (Screen:getHeight() / 2)
 end
 
 local function fileExists(path)
@@ -1365,13 +1333,7 @@ function FloatingDictionary:setPopupStyle(style_id)
 	G_reader_settings:saveSetting("floatingdictionary_popup_style", style_id)
 end
 
--- Radio-button submenu listing the available popup presentation styles.
--- Selecting one immediately persists it and every render path re-reads
--- getPopupStyle() live (via buildPreviewPayload), so the effect is applied
--- on the very next popup shown -- no restart needed. Every current and
--- future popup feature keeps working identically under any style; only the
--- presentation (layout constants + header CSS) changes -- see the "Popup
--- style" block near the top of this file.
+-- The styles of the card. A new choice shows on the next card.
 function FloatingDictionary:genPopupStyleMenu()
 	local items = {}
 	for _idx, style in ipairs(Card.STYLES) do
@@ -3704,7 +3666,7 @@ end
 
 -- Shows the small menu, the "Highlight / Add Note" card for a phrase
 -- selection, anchored to the screen edge opposite the dictionary definition
--- card (see shouldAnchorTop), so both can be visible together. Both buttons
+-- card (see Card.hasMoreRoomAbove), so both can be visible together. Both buttons
 -- call directly into this plugin's own existing highlightSelection/
 -- addNoteForSelection helpers, which in turn call KOReader's native
 -- ReaderHighlight:showHighlightPrompt / ReaderHighlight:addNote -- no
@@ -3798,7 +3760,7 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 
 	local popup = Card.SmallMenu:new({
 		plugin = plugin,
-		anchor_top = not shouldAnchorTop(boxes),
+		anchor_top = not Card.hasMoreRoomAbove(boxes),
 		boxes = boxes,
 		popup_position_mode = plugin:getPopupPositionMode(),
 		actions = actions,
@@ -4114,10 +4076,6 @@ function FloatingDictionary:clearOriginalHighlight(dict_self)
 	if dict_self then
 		dict_self.highlight = nil
 	end
-end
-
-function FloatingDictionary:getInterfaceFontSize()
-	return Screen:scaleBySize(self:getPopupFontSize())
 end
 
 function FloatingDictionary:getSearchText(word, result)
@@ -4644,176 +4602,97 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, lookup,
 	return proceed()
 end
 
--- Preview construction -------------------------------------------------------
+-- What the dictionaries say about a word, without showing anything: the entries as a look-up in the book would get
+-- them, or nil. Asks the dictionaries that are switched on for this book. "rivers" is answered with "river", but not
+-- "ripe", which happens to look like it.
+function FloatingDictionary:findEntries(word)
+	local dictionary = self.ui.dictionary
+	local names = {}
+	for _, name in ipairs(self:getDictionaryOrderSetting()) do
+		if not (dictionary.doc_disabled_dicts and dictionary.doc_disabled_dicts[name]) then
+			table.insert(names, name)
+		end
+	end
+	if #names == 0 then
+		return nil -- to KOReader, an empty list means all of them
+	end
 
-function FloatingDictionary:buildPreviewPayload(word, result, result_index, result_count)
-	result = result or {}
+	local message = dictionary.lookup_progress_msg
+	dictionary.lookup_progress_msg = nil
+	fastdict_shared.no_look_alikes = true
+	local ok, results = pcall(dictionary.startSdcv, dictionary, word, names, true)
+	fastdict_shared.no_look_alikes = false
+	dictionary.lookup_progress_msg = message
+	if not ok then
+		logger.warn("FloatingDictionary: look-up failed:", results)
+		return nil
+	end
+	local entries = {}
+	for _, entry in ipairs(results or {}) do
+		if entry.definition and entry.definition ~= "" and self:isSameWord(word, entry) then
+			table.insert(entries, entry)
+		end
+	end
+	if #entries == 0 then
+		return nil
+	end
 
-	-- Match the popup's typeface to whatever font the currently open book
-	-- is using, instead of a fixed UI font (same approach as xray_ui.lua) —
-	-- unless the user picked an explicit override in the Font tab, which
-	-- always wins.
-	local doc_font_family = self:getFontFamilyOverride() or Card.getFontFamily(self)
-	local popup_font_size = self:getPopupFontSize()
-	-- The chosen popup font size also scales the footer buttons (icon size,
-	-- row height, and text-fallback font) by the same ratio as the text, so
-	-- the whole preview grows/shrinks together instead of the buttons
-	-- staying a fixed size.
-	local button_scale = popup_font_size / Card.FONT_SIZE
-	local button_face = Card.getFontFace(self, popup_font_size)
-	local button_icon_size = Screen:scaleBySize(24 * button_scale)
-	local button_row_height = Screen:scaleBySize(46 * button_scale)
+	-- KOReader prepares entries for its window (style sheets, markup in dictionaries of plain text) with a function
+	-- that it keeps to itself.
+	local tidyMarkup = userpatch.getUpValue(dictionary.stardictLookup, "tidyMarkup")
+	if tidyMarkup then
+		return tidyMarkup(entries)
+	end
+	for _, entry in ipairs(entries) do
+		entry.is_html = CardHtml.isHtml(entry.definition)
+	end
+	return entries
+end
 
+-- A card for one entry, as the reader's settings want it. number and count: which of the entries it is. fields: where
+-- it stands, and what its buttons do.
+function FloatingDictionary:newCard(word, result, number, count, fields)
 	local style_id = self:getPopupStyle()
-
-	local shown_word = CardHtml.truncateHeaderText(result.word or word or _("Dictionary"))
-	local dict_name = result.dict or _("Dictionary")
-	local definition_html
-	local css
-	local face_css, face = Card.getFontCss(doc_font_family)
-
-	if result.no_result then
-		dict_name = _("Dictionary")
-		definition_html = "<p>" .. CardHtml.escape(_("No definition found.")) .. "</p>"
-		css = CardHtml.getBaseCss(face_css, face, style_id)
-	elseif CardHtml.hasCss(result) then
-		definition_html = CardHtml.fromDictionaryWithCss(result.definition)
-		css = CardHtml.getDictionaryCss(result, face_css, face, style_id, G_reader_settings:nilOrTrue("dict_justify"))
-	else
-		local definition = result.definition
-		if definition == nil or definition == "" then
-			definition = "<p>" .. CardHtml.escape(_("No definition.")) .. "</p>"
-		end
-		definition_html = CardHtml.fromDictionary(definition)
-		css = CardHtml.getBaseCss(face_css, face, style_id)
+	local font_family = Card.getFontFamily(self)
+	local definition, is_html = result.definition, result.is_html
+	if not definition or definition == "" then
+		definition, is_html = _("No definition."), false
 	end
 
-	-- Kobo's reference popup puts the "word · n/m" counter on the headword's
-	-- own line (never appended to the dictionary name), and shows the
-	-- dictionary name alone, on its own line, with no counter and no bullet.
-	-- Classic keeps its previous behavior (counter appended to dict_name)
-	-- unchanged.
-	local word_counter_suffix = ""
-	if not result.no_result and result_count and result_count > 1 then
-		if style_id == Card.STYLE_KOBO or style_id == Card.STYLE_KINDLE then
-			word_counter_suffix = string.format(" \xC2\xB7 %d/%d", result_index or 1, result_count)
-		else
-			dict_name = string.format("%s · %d/%d", dict_name, result_index or 1, result_count)
-		end
+	local pronunciation
+	local html = is_html and definition or CardHtml.fromText(definition)
+	if is_html and style_id == Card.STYLE_KINDLE then
+		pronunciation, html = CardHtml.takePronunciation(html)
 	end
+	local face_css, face = Card.getFontCss(font_family)
 
-	-- The word/dictionary-name/separator HTML fragments are always the same
-	-- three pieces regardless of style -- only their *order* differs: Kobo's
-	-- reference layout keeps the headword up top but shows the dictionary
-	-- name at the very end, after the definition, instead of right below
-	-- the word. This is the only style-dependent branch in this function;
-	-- shown_word/dict_name/definition_html/css above are computed exactly
-	-- once, identically, for every style.
-	-- Kindle only: pull the entry's own leading pronunciation (if any) out
-	-- of the body so it can be shown next to the headword instead of
-	-- repeated inside the definition.
-	local pron_text
-	if style_id == Card.STYLE_KINDLE then
-		local function stripTags(fragment)
-			local text = tostring(fragment or ""):gsub("<[^>]+>", "")
-			text = text:gsub("&nbsp;", " "):gsub("&amp;", "&"):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"')
-			return trim(text)
-		end
-
-		local function classListHasPron(classes)
-			return tostring(classes or ""):find("%f[%a]pron%f[%A]") ~= nil
-		end
-
-		local function extractLeadingPronunciation(html)
-			html = tostring(html or "")
-			-- Only scans the opening stretch of the entry: the
-			-- pronunciation always sits immediately after the headword,
-			-- never deep inside the definition, so this can never
-			-- accidentally pull a later, unrelated "pron"-classed fragment
-			-- (e.g. inside a usage example) out of the body.
-			local head = html:sub(1, 400)
-			local pos = 1
-			while true do
-				local tag_s, tag_e, classes = head:find('<span[^>]-class%s*=%s*"([^"]*)"[^>]*>', pos)
-				if not tag_s then
-					return nil, html
-				end
-				if classListHasPron(classes) then
-					local close_s = head:find("</span>", tag_e + 1, true)
-					if not close_s then
-						return nil, html
-					end
-					local close_e = close_s + 6 -- #"</span>" - 1
-					local text = stripTags(head:sub(tag_e + 1, close_s - 1))
-					if text == "" then
-						return nil, html
-					end
-					local rest = html:sub(1, tag_s - 1) .. html:sub(close_e + 1)
-					return text, rest
-				end
-				pos = tag_e + 1
-			end
-		end
-
-		pron_text, definition_html = extractLeadingPronunciation(definition_html)
-	end
-
-	local word_pron_html = ""
-	if pron_text then
-		word_pron_html = '<span class="floatingdictionary-word-pron">' .. CardHtml.escape(pron_text) .. "</span>"
-	end
-
-	local word_html
-	if (style_id == Card.STYLE_KOBO or style_id == Card.STYLE_KINDLE) and word_counter_suffix ~= "" then
-		word_html = '<div class="floatingdictionary-word">' .. CardHtml.escape(shown_word) .. word_pron_html
-			.. '<span class="floatingdictionary-word-counter">' .. CardHtml.escape(word_counter_suffix) .. "</span></div>"
-	else
-		word_html = '<div class="floatingdictionary-word">' .. CardHtml.escape(shown_word) .. word_pron_html .. "</div>"
-	end
-	local meta_html = '<div class="floatingdictionary-meta">' .. CardHtml.escape(dict_name) .. "</div>"
-	local separator_html = '<div class="floatingdictionary-separator"></div>'
-	-- Kindle only: wrap the (otherwise unstyled, dictionary-supplied)
-	-- definition markup in a class the header CSS above can target, so the
-	-- "whole body italic, source citation at the very end" look applies no
-	-- matter what raw HTML a given dictionary's entry happens to contain.
-	local body_html = definition_html
-	if style_id == Card.STYLE_KINDLE then
-		body_html = '<div class="floatingdictionary-body">' .. definition_html .. "</div>"
-	end
-
-	local html_body
-	if style_id == Card.STYLE_KOBO then
-		html_body = table.concat({
-			word_html,
-			separator_html,
-			definition_html,
-			meta_html,
-		}, "\n")
-	elseif style_id == Card.STYLE_KINDLE then
-		html_body = table.concat({
-			word_html,
-			separator_html,
-			body_html,
-			meta_html,
-		}, "\n")
-	else
-		html_body = table.concat({
-			word_html,
-			meta_html,
-			separator_html,
-			definition_html,
-		}, "\n")
-	end
-
-	return {
-		html_body = html_body,
-		css = css,
+	local card = {
+		word = trim((result.word or word or ""):gsub("%s+", " ")),
+		pronunciation = pronunciation and util.htmlEntitiesToUtf8(pronunciation),
+		counter = count > 1 and number .. "/" .. count or nil,
+		dictionary_name = not result.no_result and result.dict ~= "" and result.dict or nil,
+		html_body = html,
+		css = CardHtml.getCss({
+			face_css = face_css,
+			face = face,
+			style_id = style_id,
+			justify = G_reader_settings:nilOrTrue("dict_justify"),
+			html = html,
+			css = is_html and result.css,
+		}),
 		html_resource_directory = result.dictionary_resource_directory,
-		button_face = button_face,
-		button_icon_size = button_icon_size,
-		button_row_height = button_row_height,
+		result_count = count,
 		style_id = style_id,
+		font_family = font_family,
+		font_size = self:getPopupFontSize(),
+		card_height_ratio = self:getCardHeightRatio(),
+		border_thickness = self:getPopupBorderThickness(),
+		border_color = self:getPopupBorderColor(),
 	}
+	for name, value in pairs(fields) do
+		card[name] = value
+	end
+	return Card:new(card)
 end
 
 local function getResultCount(results)
@@ -4996,7 +4875,7 @@ function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, d
 		-- top/bottom anchoring for the whole session.
 		self:closeAllCards()
 		self.cascade_history = { frame }
-		self.cascade_anchor_top = shouldAnchorTop(boxes)
+		self.cascade_anchor_top = Card.hasMoreRoomAbove(boxes)
 	end
 
 	self.cascade_dict_self = dict_self
@@ -5004,7 +4883,7 @@ function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, d
 	return self:renderCascadeFrame()
 end
 
--- Fired by a popup's onHoldReleaseText when the user selects a word inside an
+-- Fired by a card's onHoldReleaseOnCard when the user selects a word inside an
 -- already-open definition. Routes through the same ui:handleEvent("LookupWord")
 -- path KOReader's own text selection uses, so it reuses stock sdcv/wiki lookup
 -- logic; the patched showDict then picks up the result. pending_cascade_step
@@ -5202,7 +5081,6 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
 		local search_text = self:getSearchText(word, result)
-		local preview_payload = self:buildPreviewPayload(word, result, current_index, preview_count)
 
 		-- Kindle style only: the fixed "Dictionary | <buttons>" tab row from the
 		-- reference screenshot -- see Card.kindle_tabs and
@@ -5236,7 +5114,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		-- After a typed lookup there is nothing to highlight in the book.
 		local nothing_selected = not (self.selection_snapshot and self.selection_snapshot.selected_text)
 
-		local kindle_style = (preview_payload.style_id == Card.STYLE_KINDLE)
+		local kindle_style = self:getPopupStyle() == Card.STYLE_KINDLE
 		-- Under Kindle the button row is ALWAYS the tab row next to
 		-- "Dictionary" -- also while the cascade breadcrumb is showing
 		-- (the popup draws the breadcrumb above it), so the buttons never
@@ -5341,20 +5219,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 
 		closeCurrentPopup()
 
-		popup = Card:new({
-			html_body = preview_payload.html_body,
-			css = preview_payload.css,
-			html_resource_directory = preview_payload.html_resource_directory,
-			button_face = preview_payload.button_face,
-			button_icon_size = preview_payload.button_icon_size,
-			button_row_height = preview_payload.button_row_height,
-			style_id = preview_payload.style_id,
-			card_height_ratio = self:getCardHeightRatio(),
-			border_thickness = self:getPopupBorderThickness(),
-			border_color = self:getPopupBorderColor(),
-			doc_font_size = self:getInterfaceFontSize(),
-			dialog = dict_self and dict_self.dialog,
-			result_count = preview_count,
+		popup = self:newCard(word, result, current_index, preview_count, {
 			anchor_top = anchor_top,
 			boxes = boxes,
 			popup_position_mode = self:getPopupPositionMode(),
@@ -5535,7 +5400,6 @@ function FloatingDictionary:showReviewPopup(word, results)
 		current_index = normalizeResultIndex(index, preview_count)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
-		local preview_payload = self:buildPreviewPayload(word, result, current_index, preview_count)
 
 		-- Only paging and font-size actions are offered here: every other
 		-- action (highlight, add to vocabulary, translate, search-in-book,
@@ -5573,28 +5437,13 @@ function FloatingDictionary:showReviewPopup(word, results)
 
 		closeReviewPopup()
 
-		review_popup = Card:new({
-			html_body = preview_payload.html_body,
-			css = preview_payload.css,
-			html_resource_directory = preview_payload.html_resource_directory,
-			button_face = preview_payload.button_face,
-			button_icon_size = preview_payload.button_icon_size,
-			button_row_height = preview_payload.button_row_height,
-			style_id = preview_payload.style_id,
-			card_height_ratio = self:getCardHeightRatio(),
-			border_thickness = self:getPopupBorderThickness(),
-			border_color = self:getPopupBorderColor(),
-			doc_font_size = self:getInterfaceFontSize(),
-			dialog = nil,
-			result_count = preview_count,
-			anchor_top = false,
+		review_popup = self:newCard(word, result, current_index, preview_count, {
 			center_on_screen = true,
 			custom_title = _("Word to review"),
 			actions = action_specs,
 			hold_outside_callback = function(ges)
 				return self:restartSelection(ges)
 			end,
-			open_callback = nil,
 			prev_callback = function()
 				return showReviewResult(current_index - 1)
 			end,
@@ -5625,20 +5474,6 @@ function FloatingDictionary:showReviewPopup(word, results)
 		-- a tap-outside on any review card closes this one too.
 		table.insert(self.review_popup_stack, review_popup)
 
-		-- The real, normal-lookup popup always gets a live dialog widget
-		-- here (dialog = dict_self.dialog), because ScrollHtmlWidget/
-		-- HtmlBoxWidget uses that reference internally whenever a swipe
-		-- (change dictionary) or a scroll/pan (long definitions) triggers
-		-- one of its own redraw/dirty calls. The review popup has no
-		-- dict_self at all (it isn't triggered by a real lookup), so it was
-		-- built with dialog = nil; ScrollHtmlWidget reaching into that nil
-		-- reference during exactly those two gestures -- swipe between
-		-- dictionaries, or pan/scroll a long definition -- is what crashed
-		-- the whole reader. See Card:init() in card.lua, which
-		-- now falls back to using the popup itself as the dialog whenever
-		-- none was supplied, so the html widget is built with a valid,
-		-- always-live reference from the start instead of nil.
-
 		UIManager:show(review_popup)
 		return true
 	end
@@ -5662,15 +5497,6 @@ end
 -- touches popup_stack, cascade state, or any display-mode logic, and
 -- nothing above this line depends on FastDict being present.
 -- =============================================================================
-
--- Shared across FloatingDictionary instances (a new instance is created per
--- document, but the rawSdcv hook -- like the showDict one above -- must
--- only ever be installed once per app run).
-local fastdict_shared = {
-	engine = nil,
-	orig_rawSdcv = nil,
-	session_disabled = false,
-}
 
 function FloatingDictionary:isFastDictEnabled()
 	return G_reader_settings:nilOrTrue(SETTING_FASTDICT_ENABLED)
@@ -5799,7 +5625,12 @@ function FloatingDictionary:patchFastDict()
 				logger.dbg("FastDict: deferring to sdcv:", more)
 			end
 		end
-		if not found then
+		if not found and fastdict_shared.no_look_alikes then
+			found, unread = {}, dict_names
+			for index = 1, #words do
+				found[index] = {}
+			end
+		elseif not found then
 			local cancelled, results = sdcv(words, dict_names, fuzzy_search, lookup_progress_msg)
 			-- A pattern such as "riv*" asked for whatever it found.
 			if not fuzzy_search or engine_mod.is_special_query(words[1] or "") then
@@ -5815,7 +5646,7 @@ function FloatingDictionary:patchFastDict()
 		for _, entries in ipairs(found) do
 			all_found = all_found and #entries > 0
 		end
-		if cancelled or all_found or not fuzzy_search then
+		if cancelled or all_found or not fuzzy_search or fastdict_shared.no_look_alikes then
 			return cancelled, found
 		end
 

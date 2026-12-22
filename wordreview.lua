@@ -18,7 +18,6 @@ local HorizontalSpan = require("ui/widget/horizontalspan")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local lfs = require("libs/libkoreader-lfs")
 local LineWidget = require("ui/widget/linewidget")
-local logger = require("logger")
 local RenderText = require("ui/rendertext")
 local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
 local Size = require("ui/size")
@@ -27,6 +26,7 @@ local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
+local util = require("util")
 local T = require("ffi/util").template
 local WordStore = require("wordstore")
 local _ = require("l10n").gettext
@@ -381,23 +381,6 @@ local function buildHighlightedParagraph(text, target_word, width, face, italic_
 	return VerticalGroup:new(line_groups)
 end
 
--- Best-effort plain-text flattening of the sdcv-style dictionary results
--- returned by ReaderDictionary:startSdcv (see showFlashcardsScreen's
--- seeDefinition below) -- strips the light HTML markup those definitions
--- normally carry so it can be dropped straight into a plain TextBoxWidget,
--- the same widget already used for the context paragraph.
-local function stripHtml(text)
-	if not text then return "" end
-	text = text:gsub("<[^>]*>", "")
-	text = text:gsub("&nbsp;", " ")
-	text = text:gsub("&amp;", "&")
-	text = text:gsub("&lt;", "<")
-	text = text:gsub("&gt;", ">")
-	text = text:gsub("&quot;", "\"")
-	text = text:gsub("&#39;", "'")
-	return text:gsub("^%s+", ""):gsub("%s+$", "")
-end
-
 -- Full-bleed, single-purpose screen container shared by both the word list
 -- and the flashcards view: white background, no title bar of its own (each
 -- caller builds its own header row as part of `body`), closes on outside
@@ -676,10 +659,10 @@ end
 -- One of the words saved in this book that are still to be learnt. A word that was
 -- saved more often comes up more often, but not in proportion: 12 times makes it
 -- 3.5 times as likely.
-function WordReview:pickSavedWord(plugin)
+function WordReview:pickSavedWord(plugin, passed_over)
 	local rows, total_weight = {}, 0
 	for _, row in ipairs(WordStore.rows(plugin.ui, true)) do
-		if not row.mastered then
+		if not row.mastered and not (passed_over and passed_over[row.word]) then
 			row.weight = 1 + math.log(math.max(1, row.count))
 			total_weight = total_weight + row.weight
 			rows[#rows + 1] = row
@@ -858,11 +841,12 @@ end
 
 -- The word to review now, as { word = "..." }, or nil if there is none. The source
 -- mode decides where it comes from: "saved" never falls back to a random word.
-function WordReview:pickWordToReview(plugin)
+-- passed_over: saved words that do not count, as { word = true }.
+function WordReview:pickWordToReview(plugin, passed_over)
 	local mode = self:getReviewSourceMode()
 
 	if mode ~= self.SOURCE_MODE_RANDOM then
-		local row = self:pickSavedWord(plugin)
+		local row = self:pickSavedWord(plugin, passed_over)
 		if row then
 			return row
 		end
@@ -901,35 +885,21 @@ function WordReview:maybeShowReview(plugin, trigger)
 		end
 	end
 
-	local rd = plugin.ui and plugin.ui.dictionary
-	if not rd then
-		return
+	-- A word may have no entry in the dictionaries that are on for this book. Then
+	-- another one, but not for long: a look-up can take a second on a slow device.
+	local passed_over = {}
+	for _ = 1, 3 do
+		local choice = self:pickWordToReview(plugin, passed_over)
+		if not choice then
+			return
+		end
+		local entries = plugin:findEntries(choice.word)
+		if entries then
+			plugin:showReviewPopup(choice.word, entries)
+			return
+		end
+		passed_over[choice.word] = true
 	end
-
-	local choice = self:pickWordToReview(plugin)
-	if not choice or not choice.word or choice.word == "" then
-		return
-	end
-
-	-- Full lookup across every installed dictionary (not restricted to a
-	-- single one), same as a normal search, so the review card shows every
-	-- dictionary's entry for the word exactly like a real lookup would --
-	-- just as the user asked for ("Debe mostrar todos los diccionarios
-	-- exactamente igual que una búsqueda normal").
-	local order = plugin:getDictionaryOrderSetting()
-	local saved_msg = rd.lookup_progress_msg
-	rd.lookup_progress_msg = nil
-	local ok, results = pcall(function()
-		return rd:startSdcv(choice.word, order, false)
-	end)
-	rd.lookup_progress_msg = saved_msg
-
-	if not ok or not results or type(results) ~= "table" or #results == 0 then
-		logger.warn("WordReview: lookup failed for review word:", choice.word)
-		return
-	end
-
-	plugin:showReviewPopup(choice.word, results)
 end
 
 -- Identifies a word in the list while several are being selected.
@@ -1654,21 +1624,11 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			return
 		end
 		local row = rows[index]
-		local rd = plugin.ui and plugin.ui.dictionary
-		if not rd then return end
-		local order = plugin:getDictionaryOrderSetting()
-		local ok, results = pcall(function()
-			return rd:startSdcv(row.word, order, false)
-		end)
 		local entries = {}
-		if ok and results and type(results) == "table" then
-			for _, r in ipairs(results) do
-				if r and r.definition and r.definition ~= "" then
-					local text = stripHtml(r.definition)
-					if text ~= "" then
-						table.insert(entries, { dict = r.dict or "", text = text })
-					end
-				end
+		for _, entry in ipairs(plugin:findEntries(row.word) or {}) do
+			local text = entry.is_html and util.htmlToPlainText(entry.definition) or entry.definition
+			if text ~= "" then
+				table.insert(entries, { dict = entry.dict or "", text = text })
 			end
 		end
 		if #entries > 0 then

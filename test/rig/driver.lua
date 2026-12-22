@@ -197,17 +197,96 @@ function t:card_shows(text)
     return card ~= nil and card.html_body:find(text, 1, true) ~= nil
 end
 
--- The headword of the card on top.
+-- The headword of the card on top. (Up to version 6.3, the heading was part of the page with the definition.)
 function t:card_word()
     local card = self:card()
-    return card and card.html_body:match('class="floatingdictionary%-word">([^<]*)')
+    return card and (card.word or card.html_body:match('class="floatingdictionary%-word">([^<]*)'))
 end
 
 -- The dictionary the card names, without its "1/3" counter.
 function t:card_dictionary()
     local card = self:card()
+    if card and card.word then
+        return card.dictionary_name
+    end
     local name = card and card.html_body:match('class="floatingdictionary%-meta">([^<]*)')
     return name and (name:gsub(" · %d+/%d+$", ""))
+end
+
+-- That counter: "2/3", or nil when there is only one entry.
+function t:card_counter()
+    local card = self:card()
+    return card and (card.counter or not card.word and card.html_body:match(" · (%d+/%d+)<") or nil)
+end
+
+-- What is printed on the page of the definition that the card shows, word by word:
+-- { word =, line =, x =, y =, w =, h = } with places on the screen. The second value is the number of pages.
+function t:card_words(card)
+    local box = (card or self:card()).htmlwidget.htmlbox_widget
+    local page = box.document:openPage(box.page_number)
+    local out = {}
+    for number, line in ipairs(page:getPageText() or {}) do
+        for _, w in ipairs(line) do
+            out[#out + 1] = Geom:new{
+                x = box.dimen.x + w.x0, y = box.dimen.y + w.y0, w = w.x1 - w.x0, h = w.y1 - w.y0, word = w.word, line = number,
+            }
+        end
+    end
+    page:close()
+    return out, box.page_count
+end
+
+-- The same as one text.
+function t:card_text(card)
+    local words, pages = self:card_words(card)
+    for i, w in ipairs(words) do
+        words[i] = w.word
+    end
+    return table.concat(words, " "), pages
+end
+
+-- Where the nth place of a word is in the definition on the screen.
+function t:card_word_box(word, nth)
+    local found = 0
+    for _, w in ipairs(self:card_words()) do
+        if w.word:gsub("^%p+", ""):gsub("%p+$", "") == word then
+            found = found + 1
+            if found == (nth or 1) then
+                return w
+            end
+        end
+    end
+    self:check(false, "word not in the definition on the screen: " .. word)
+end
+
+-- Opens the card for a made-up entry, as if "river" had been looked up in the book. fields: of the entry.
+function t:show_entry(definition, fields)
+    local entry = { dict = "Rig", word = "river", definition = definition, is_html = true }
+    for key, value in pairs(fields or {}) do
+        entry[key] = value
+    end
+    self:ui().dictionary:showDict(entry.asked or entry.word, { entry }, entry.boxes or { self:word_box("river") })
+    self:wait(0.3)
+end
+
+function t:close_card()
+    self:plugin():popCard()
+    self:wait(0.1)
+end
+
+-- The box around everything dark inside a box, and its darkest grey.
+function t:ink(box)
+    local left, top, right, bottom, darkest = math.huge, math.huge, -1, -1, 255
+    for y = math.floor(box.y), math.floor(box.y + box.h) - 1 do
+        for x = math.floor(box.x), math.floor(box.x + box.w) - 1 do
+            local grey = self:grey(x, y)
+            if grey < 200 then
+                left, top, right, bottom = math.min(left, x), math.min(top, y), math.max(right, x), math.max(bottom, y)
+            end
+            darkest = math.min(darkest, grey)
+        end
+    end
+    return right >= 0 and Geom:new{ x = left, y = top, w = right - left + 1, h = bottom - top + 1 } or nil, darkest
 end
 
 -- Screen box of the nth link in the definition shown by the card.
@@ -610,6 +689,18 @@ function t:row_texts(menu)
         texts[i] = item.text or (item.text_func and item.text_func(menu)) or "?"
     end
     return texts
+end
+
+-- One of the plugin's own modules, by the name that main.lua gives it.
+function t:module(name)
+    for _, fn in pairs(getmetatable(self:plugin()).__index) do
+        for i = 1, type(fn) == "function" and debug.getinfo(fn, "u").nups or 0 do
+            local upvalue, value = debug.getupvalue(fn, i)
+            if upvalue == name then
+                return value
+            end
+        end
+    end
 end
 
 -- Loads a file of helpers from the folder of the test rig.

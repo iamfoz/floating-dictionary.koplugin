@@ -325,9 +325,6 @@ msgstr "No buttons available."
 msgid "No definition found for \"%1\"."
 msgstr "No definition found for \"%1\"."
 
-msgid "No definition found."
-msgstr "No definition found."
-
 msgid "No definition."
 msgstr "No definition."
 

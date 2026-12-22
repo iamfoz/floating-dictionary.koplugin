@@ -1,4 +1,4 @@
--- Unit tests for the parts that work without KOReader: FastDict and the text helpers.
+-- Unit tests for the parts that work without KOReader: FastDict, the text helpers and the page of the card.
 -- Usage (from the plugin directory):
 --   python3 test/make_fixture.py /tmp/fixture
 --   luajit run_tests.lua /tmp/fixture
@@ -33,7 +33,7 @@ function T.run()
 end
 
 -- test files register themselves into T
-for _, mod in ipairs({ "test_dictzip", "test_stardict", "test_engine", "test_textutil" }) do
+for _, mod in ipairs({ "test_dictzip", "test_stardict", "test_engine", "test_textutil", "test_cardhtml" }) do
     dofile("test/" .. mod .. ".lua")
 end
 
