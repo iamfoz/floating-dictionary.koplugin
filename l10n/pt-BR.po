@@ -74,7 +74,7 @@ msgid "Button text: %1"
 msgstr "Texto do botão: %1"
 
 msgid "Button text: %1 (currently \"%2\")"
-msgstr "Texto: %1 (atual: \"%2\")"
+msgstr "Texto: %1 (\"%2\")"
 
 msgid "Buttons from other plugins"
 msgstr "Botões de outros plugins"
@@ -535,8 +535,8 @@ msgstr "Toque em um plugin para selecioná-lo e use \"Subir\" / \"Descer\" para 
 msgid "Text buttons"
 msgstr "Botões de texto"
 
-msgid "Text shown on this button in the popup. Leave blank to use the default single-letter icon."
-msgstr "Texto mostrado neste botão no popup. Deixe em branco para usar o ícone de letra única padrão."
+msgid "Text for this button of the card. Leave it empty to show the name of the action."
+msgstr "Texto para este botão do cartão. Deixe-o vazio para mostrar o nome da ação."
 
 msgid "Text shown on this button. Leave blank to use the plugin's own name."
 msgstr "Texto mostrado neste botão. Deixe em branco para usar o nome do próprio plugin."

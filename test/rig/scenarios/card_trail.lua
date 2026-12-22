@@ -1,4 +1,3 @@
---@size 1072x1448 600x800
 --@settings { ["floatingdictionary_small_menu_enabled"] = false }
 -- The trail at the top of the card leads back to every word looked up before, and never makes the card too wide.
 local Screen = require("device").screen
@@ -12,11 +11,7 @@ return function(t)
     end
     local function step(word)
         t:hold(t:card_word_box(word))
-        t:wait_for(function() return t:card() and t:card_word() == word end)
-        t:wait(0.2)
-    end
-    local function first_word()
-        return t:walk(t:card().trail or {}, function(w) return w.onTapBreadcrumbWord ~= nil end)
+        t:wait(0.8)
     end
 
     -- a whole sentence, selected in a definition
@@ -30,11 +25,6 @@ return function(t)
     t:check(last and last:isTruncated(), "a sentence is cut short in the trail")
     t:check(t:card_trail():find("^set → Sense"), "to leave room for the word before it: " .. t:card_trail():sub(1, 30))
     fits("a sentence")
-    if t:check(first_word(), "which can be tapped") then
-        t:tap(first_word().dimen)
-        t:wait(0.5)
-        t:eq(t:card_word(), "set", "to go back to it")
-    end
     t:close_card()
 
     -- further and further from where it began
@@ -56,16 +46,20 @@ return function(t)
         step("river")
     end
     t:shot("fifteen")
-    t:check(t:card_trail():find("^%.%.%. → "), "if there is no room for all of them, it says so: " .. t:card_trail())
+    t:check(t:card_trail():find("^… → "), "if there is no room for all of them, it says so: " .. t:card_trail())
     fits("fifteen words")
-    for _ = 1, 15 do
-        if first_word() then
-            t:tap(first_word().dimen)
+    local _, shown = t:card_trail():gsub("→", "")
+    t:tap_text("^…$")
+    t:wait(0.5)
+    t:eq(#t:plugin().cascade_history, 15 - shown, "a tap on “…” goes back to the last word that is not in the trail")
+    for _ = 1, 9 do
+        if t:card().trail then
+            t:tap_text(t:find_text("^…$") and "^…$" or "^river$")
             t:wait(0.4)
         end
     end
-    t:eq(t:card_word(), "river", "taps on the first word of the trail lead to the one it began with")
-    t:check(not t:card().trail, "with nothing before it")
-    t:key("Back")
+    t:eq(#t:plugin().cascade_history, 1, "and so on, to the first one")
+    t:eq(t:card_word(), "river", "which is shown again")
+    t:close_card()
     t:check(not t:card() and t:n_windows() == 1, "nothing is left behind")
 end

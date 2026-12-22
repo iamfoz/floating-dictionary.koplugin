@@ -535,8 +535,8 @@ msgstr "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set i
 msgid "Text buttons"
 msgstr "Text buttons"
 
-msgid "Text shown on this button in the popup. Leave blank to use the default single-letter icon."
-msgstr "Text shown on this button in the popup. Leave blank to use the default single-letter icon."
+msgid "Text for this button of the card. Leave it empty to show the name of the action."
+msgstr "Text for this button of the card. Leave it empty to show the name of the action."
 
 msgid "Text shown on this button. Leave blank to use the plugin's own name."
 msgstr "Text shown on this button. Leave blank to use the plugin's own name."

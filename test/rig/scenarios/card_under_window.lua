@@ -28,7 +28,6 @@ return function(t)
 
     for _, name in ipairs({ "Translate", "Wiki" }) do
         open()
-        local arrow = t:walk(t:card(), function(w) return w.onTapSelectButton and w.text == "N" end).dimen:copy()
         t:tap(t:walk(t:small_menu(), function(w) return w.callback and w.text == name end).dimen)
         t:wait_for(function() return t:n_windows() > 2 and t:top() ~= t:card() end)
         t:wait(0.5)
@@ -39,7 +38,8 @@ return function(t)
         t:key("RPgFwd")
         t:check(t:top() == window, name .. ": the page buttons leave the window on top")
         t:check(t:card() == card, name .. ": and the card where it was")
-        t:tap(arrow)
+        local arrow = t:action_button("nav_next").dimen
+        t:tap(arrow.x + arrow.w / 2, arrow.y + arrow.h / 2)
         t:wait(0.3)
         t:check(t:card() == card, name .. ": a tap on the window does not reach a button of the card under it")
         while t:n_windows() > 1 and t:top() ~= t:card() do

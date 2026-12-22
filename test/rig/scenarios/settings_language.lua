@@ -4,19 +4,20 @@
 return function(t)
     local is_english = t.variant == "en"
 
-    -- The button for a highlight on the card, which is only a letter, and the buttons of the small menu.
+    -- The button for a highlight on the card, and the buttons of the small menu.
     local function look_up()
         t:close_windows()
         t:ui().highlight:clear()
         t:hold(t:word_box("river"))
         t:wait(0.5)
-        local labels = { t:action_button("highlight").text }
+        local button = t:action_button("highlight") -- which is a tab in the Kindle style
+        local labels = { button and button.text or "" }
         for i, action in ipairs(t:small_menu().actions) do
             labels[i + 1] = action.text
         end
         return table.concat(labels, ", ")
     end
-    t:eq(look_up(), is_english and "H, Highlight, Note, Save" or "R, Resaltar, Nota, Guardar", "the buttons at first")
+    t:eq(look_up(), is_english and "Highlight, Highlight, Note, Save" or "Resaltar, Resaltar, Nota, Guardar", "the buttons at first")
 
     t:close_windows()
     local rows, errors = t:crawl_menu()
@@ -30,7 +31,7 @@ return function(t)
     t:tap_row(menu, "Português (Brasil)")
     t:wait(0.3)
     t:eq(t:n_windows(), 1, "the menu closes, because its texts are in the old language")
-    t:eq(look_up(), "D, Destacar, Nota, Salvar", "the buttons are in the new language")
+    t:eq(look_up(), "Destacar, Destacar, Nota, Salvar", "the buttons are in the new language")
     t:shot("card")
 
     -- the style with whole words on the card

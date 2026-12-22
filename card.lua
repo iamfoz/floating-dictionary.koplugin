@@ -34,15 +34,10 @@ local PANEL_MAX_HEIGHT_RATIO = 0.38
 local MIN_CONTENT_WIDTH = Screen:scaleBySize(120)
 local ICON_SIZE = 24 -- of the buttons of the card, with text of size UI_FONT_SIZE
 local BUTTON_ROW_HEIGHT = 46
-local SMALLEST_BUTTON_SIZE = 12 -- of the texts on them, the smallest one that the definition can have
-local BUTTON_TEXT_MARGIN = Screen:scaleBySize(4) -- between a text and the lines beside its button
 local LINE_HEIGHT = 1.3 -- of the definition, see cardhtml.lua
 local LOW_CARD = 14 -- so many times the height of the letters: a card with less room, as on a screen held sideways, saves lines
 local POPUP_BORDER_THICKNESS_DEFAULT = Size.border.thin
 local POPUP_BORDER_DARKNESS_DEFAULT = 1.0
--- The trail of look-ups at the top of the card ("... -> Patas -> Pelo -> ADN").
-local BREADCRUMB_ELLIPSIS_TEXT = "..."
-local ICON_SEARCH = "appbar.search"
 
 local POPUP_STYLE_CLASSIC = "classic"
 local POPUP_STYLE_KOBO = "kobo"
@@ -115,10 +110,6 @@ local POPUP_STYLE_LAYOUT = {
 		-- Kobo's buttons read noticeably smaller/tighter than Classic's.
 		button_height_scale = 0.72,
 		button_icon_scale = 0.8,
-		-- Horizontal gap between compact buttons (Classic instead uses a
-		-- full-height hairline separator between every button; Kobo has no
-		-- separators at all in the reference image, just even spacing).
-		button_compact_gap = Screen:scaleBySize(14),
 		word_size = 1.55,
 		word_italic = true,
 		counter_size = 0.93, -- beside the word, not beside the name of the dictionary
@@ -257,224 +248,120 @@ local function getListIndent(family)
 	return indent
 end
 
--- Button helpers -------------------------------------------------------------
--- ButtonTable only supports icons from KOReader's global icon search path.
--- This small button keeps the same visual structure but can also render an
--- SVG/PNG from this plugin's own icons/ folder via IconWidget's file field.
+-- Buttons --------------------------------------------------------------------
 
-local PreviewButton = InputContainer:extend({
-	text = nil,
-	icon = nil,
+-- A word or an icon without a frame, in the middle of the area that takes the tap.
+local CardButton = InputContainer:extend({
+	text = nil, -- or
+	icon = nil, -- the name of one of KOReader's icons, or
 	icon_file = nil,
-	face = nil, -- optional Font face for the text fallback label; defaults to cfont
-	disabled = false, -- greys the icon out and makes the tap a no-op
-	width = nil,
-	-- When true (and width is nil), the button sizes itself to its actual
-	-- icon/label size plus padding instead of falling back to the fixed
-	-- 80px slot width below. Used by the Kobo footer's compact, naturally-
-	-- sized, left-packed buttons.
-	auto_width = false,
-	-- When true, a text label is NEVER truncated with "...": if the label is
-	-- wider than the slot it was given (width), the button simply grows to
-	-- fit the whole text instead of clipping it.
-	no_truncate = false,
-	max_text_width = nil, -- a longer label loses its end, even with no_truncate
-	height = Screen:scaleBySize(48),
-	icon_width = nil,
-	icon_height = nil,
-	align = "center", -- "center" (default, used for footer icons) or "left" (text rows)
-	bold = true, -- text-label buttons are bold by default; pass false for a plain-weight label
-	fgcolor = nil, -- optional explicit text color for a text-fallback label (e.g. the Kindle
-	              -- style's inactive tabs); falls back to the disabled/normal default below
+	icon_size = nil,
+	face = nil,
+	bold = nil,
+	fgcolor = nil,
+	max_width = nil, -- of the text
+	width = nil, -- as wide as the text if not given
+	height = nil, -- as high as the text if not given
+	reach = 0, -- how far beside this area a tap still counts
+	disabled = false, -- pale, and a tap does nothing
 	callback = nil,
-	show_parent = nil,
 })
 
-function PreviewButton:init()
-	-- Borderless buttons: keep the touch area, but remove the visible
-	-- button frame so the footer looks like a native icon toolbar.
-	local bordersize = 0
-	local padding_h = Size.padding.button
-	local padding_v = Size.padding.button
-	local auto_width = self.width == nil and self.auto_width
-	-- With auto_width there is deliberately NO outer width yet: the label's
-	-- own natural size decides it below. (The previous expression
-	-- `self.width or (auto_width and nil) or 80px` always evaluated to the
-	-- fixed 80px fallback when auto_width was true, because `x and nil` is
-	-- always nil -- which capped the label's max_width at ~80px and is the
-	-- real cause of custom Button Text showing up as "Tradu...".)
-	local outer_w
-	if not auto_width then
-		outer_w = self.width or Screen:scaleBySize(80)
-	end
-	local outer_h = self.height or Screen:scaleBySize(48)
-	-- With an explicit/fallback width, size the label to fit inside it as
-	-- before. With auto_width, there's no outer_w yet -- the label's own
-	-- natural size *is* inner_w, computed just below once the label exists.
-	local inner_w = outer_w and math.max(1, outer_w - 2 * bordersize - 2 * padding_h) or nil
-	local inner_h = math.max(1, outer_h - 2 * bordersize - 2 * padding_v)
+function CardButton:init()
 	local label
-	local is_text_label = not self.icon_file and not self.icon
-
-	if self.icon_file then
-		label = IconWidget:new({
-			file = self.icon_file,
-			width = self.icon_width,
-			height = self.icon_height,
-			alpha = true,
-			is_icon = true,
-			-- Very light gray when there's nothing to do, full black/solid
-			-- once the action becomes available again.
-			dim = self.disabled,
-		})
-	elseif self.icon then
+	if self.icon or self.icon_file then
 		label = IconWidget:new({
 			icon = self.icon,
-			width = self.icon_width,
-			height = self.icon_height,
+			file = self.icon_file,
+			width = self.icon_size,
+			height = self.icon_size,
 			alpha = true,
+			is_icon = true,
 			dim = self.disabled,
 		})
 	else
 		label = TextWidget:new({
-			text = self.text or "",
-			face = self.face or Font:getFace("cfont", UI_FONT_SIZE),
+			text = self.text,
+			face = self.face,
 			bold = self.bold,
-			max_width = self.max_text_width or (not self.no_truncate) and inner_w or nil,
-			fgcolor = self.fgcolor or (self.disabled and Blitbuffer.COLOR_LIGHT_GRAY or nil),
+			max_width = self.max_width,
+			fgcolor = self.disabled and Blitbuffer.COLOR_LIGHT_GRAY or self.fgcolor,
 		})
 	end
-
-	-- no_truncate: the label was built without any max_width, so if it turns
-	-- out wider than the slot, grow the slot to the label instead of ever
-	-- clipping the end of the text.
-	if self.no_truncate and is_text_label and not auto_width and inner_w then
-		local natural = label:getSize()
-		if natural and natural.w and natural.w > inner_w then
-			inner_w = natural.w
-			outer_w = inner_w + 2 * bordersize + 2 * padding_h
-		end
-	end
-
-	if auto_width then
-		-- Natural size: whatever the icon/text label actually measures at,
-		-- no stretching to a fixed slot width.
-		local label_size = label:getSize()
-		inner_w = math.max(1, (label_size and label_size.w or 0))
-		outer_w = inner_w + 2 * bordersize + 2 * padding_h
-	end
-
-	self.label_widget = label
-
-	local content
-	if self.align == "left" and is_text_label then
-		-- Pad the label out to the full row width with an invisible span
-		-- instead of centering it, so text (like a row's name/checkbox)
-		-- hugs the left edge while the row itself still reserves the same
-		-- fixed width as any other chip next to it.
-		local label_size = label:getSize()
-		local spacer_width = math.max(0, inner_w - (label_size and label_size.w or 0))
-		content = CenterContainer:new({
-			dimen = Geom:new({ w = inner_w, h = inner_h }),
-			HorizontalGroup:new({
-				label,
-				HorizontalSpan:new({ width = spacer_width }),
-			}),
-		})
-	else
-		content = CenterContainer:new({
-			dimen = Geom:new({ w = inner_w, h = inner_h }),
-			label,
-		})
-	end
-
-	-- No background of its own: the card behind it is already white, and a
-	-- white box here would paint over the card's rounded corners.
-	self.frame = FrameContainer:new({
-		show_parent = self.show_parent,
-		bordersize = bordersize,
-		padding_left = padding_h,
-		padding_right = padding_h,
-		padding_top = padding_v,
-		padding_bottom = padding_v,
-		content,
-	})
-
-	self.dimen = self.frame:getSize()
-	self[1] = self.frame
-	self.ges_events = {
-		TapSelectButton = {
-			GestureRange:new({
-				ges = "tap",
-				range = self.dimen,
-			}),
-		},
-	}
-end
-
-function PreviewButton:onTapSelectButton()
-	if self.disabled then
-		return true
-	end
-	if self.callback then
-		self.callback()
-	end
-	return true
-end
-
--- Breadcrumb word: a bare tappable label (no border/background/padding),
--- used for each clickable step of the cascade breadcrumb trail. The last
--- word in the trail is rendered bold and passed no callback (it's the
--- current lookup, not a place to go "back" to).
-local BreadcrumbWord = InputContainer:extend({
-	text = nil,
-	face = nil,
-	bold = false,
-	fgcolor = nil, -- optional explicit text color; used by the Kindle style's tab
-	              -- row (see makeKindleTabsRow) to gray out the inactive tabs
-	max_width = nil, -- a longer text loses its end
-	callback = nil,
-})
-
-function BreadcrumbWord:init()
-	local label = TextWidget:new({
-		text = self.text or "",
-		face = self.face,
-		bold = self.bold,
-		max_width = self.max_width,
-		fgcolor = self.fgcolor,
-	})
-	self.label_widget = label
-	self.dimen = label:getSize()
-	self[1] = label
-
+	local size = label:getSize()
+	self.dimen = Geom:new({ x = 0, y = 0, w = self.width or size.w, h = self.height or size.h })
+	self[1] = CenterContainer:new({ dimen = self.dimen, label })
 	if self.callback then
 		self.ges_events = {
-			TapBreadcrumbWord = {
-				GestureRange:new({ ges = "tap", range = self.dimen }),
+			TapSelectButton = {
+				GestureRange:new({
+					ges = "tap",
+					range = function()
+						local area, reach = self.dimen, self.reach
+						return Geom:new({ x = area.x - reach, y = area.y - reach, w = area.w + 2 * reach, h = area.h + 2 * reach })
+					end,
+				}),
 			},
 		}
 	end
 end
 
-function BreadcrumbWord:onTapBreadcrumbWord()
-	if self.callback then
+function CardButton:onTapSelectButton()
+	if not self.disabled then
 		self.callback()
 	end
 	return true
 end
 
--- The most that a text may be wide for texts of these widths to fit into `room` together, so that only the longest ones
--- lose their ends; or nil if all of them fit.
-local function getTextLimit(widths, room)
-	table.sort(widths)
-	for i, width in ipairs(widths) do
-		local share = math.floor(room / (#widths - i + 1))
-		if width > share then
-			return math.max(1, share)
+-- How to show the labels of buttons that share a line, with `room` for all labels together: the words at `size`, or a
+-- little smaller, down to `small_size`; or the second choice of each button, which is its short label or an icon, down to
+-- `min_size`; and if nothing else helps, the longest words lose their ends. Icons shrink with the words.
+-- items: { label =, short_label =, icon =, icon_file =, icon_first = true if the icon is no second choice }
+-- measure(text, item, size) returns the width of a word.
+-- Returns for each item { width =, and text =, icon = or icon_file = }, their width together, and the sizes of the words
+-- and of the icons.
+local function fitLabels(items, room, size, small_size, min_size, icon_size, measure)
+	local labels, width, icons, now
+	local function try(second_choice)
+		labels, width, icons = {}, 0, math.floor(icon_size * now / size)
+		for i, item in ipairs(items) do
+			local label = { width = icons }
+			if (item.icon or item.icon_file) and (item.icon_first or second_choice) then
+				label.icon, label.icon_file = item.icon, item.icon_file
+			else
+				label.text = second_choice and item.short_label or item.label
+				label.width = measure(label.text, item, now)
+			end
+			labels[i] = label
+			width = width + label.width
 		end
-		room = room - width
 	end
+
+	for _, second_choice in ipairs({ false, true }) do
+		local smallest = second_choice and min_size or small_size
+		now = size
+		try(second_choice)
+		while width > room and now > smallest do
+			now = math.max(smallest, math.min(now - 1, math.floor(now * room / width)))
+			try(second_choice)
+		end
+		if width <= room then
+			return labels, width, now, icons
+		end
+	end
+
+	local limit = room
+	repeat
+		limit = limit - 1
+		width = 0
+		for _, label in ipairs(labels) do
+			width = width + (label.text and math.min(label.width, limit) or label.width)
+		end
+	until width <= room or limit <= 1
+	for _, label in ipairs(labels) do
+		label.width = label.text and math.min(label.width, limit) or label.width
+	end
+	return labels, width, now, icons
 end
 
 -- Card -------------------------------------------------------------------------
@@ -493,7 +380,9 @@ local Card = InputContainer:extend({
 	html_body = "", -- the definition
 	css = nil,
 	html_resource_directory = nil, -- where the dictionary keeps its pictures
-	result_count = 1,
+	result_number = 1, -- the "2" of the counter
+	result_count = 1, -- and its "3"
+	start_at = 0, -- the page of the definition to begin with, as a part of the whole (0 to 1)
 
 	-- How it looks
 	style_id = nil, -- see POPUP_STYLE_LAYOUT
@@ -512,11 +401,11 @@ local Card = InputContainer:extend({
 	-- Rows above the heading
 	breadcrumb_labels = nil, -- the words looked up one from the other, if there are at least two
 	custom_title = nil, -- a title, instead of these
-	kindle_tabs = nil, -- the buttons of the Kindle style: { label =, active =, callback = }
+	kindle_tabs = nil, -- the buttons of the Kindle style: as fitLabels() takes them, with callback = and active =
 
 	-- What it does
-	actions = nil, -- the buttons at the bottom: { spec = { icon | icon_file | text, disabled }, callback = }
-	prev_callback = nil,
+	actions = nil, -- the buttons at the bottom: as fitLabels() takes them, with callback =, disabled = and needs_network =
+	prev_callback = nil, -- function(start_at), see above
 	next_callback = nil,
 	open_callback = nil,
 	close_preview_callback = nil,
@@ -566,16 +455,8 @@ function Card:init()
 	if Device:hasKeys() then
 		self.key_events = {
 			Close = { { Device.input.group.Back } },
-			-- Physical page-turn keys. The inner ScrollHtmlWidget already maps
-			-- PgFwd/PgBack to scroll down/up inside the current definition and
-			-- (as a child) sees the key first; it only lets the key bubble up
-			-- to this popup once it can't scroll any further. These two
-			-- entries catch exactly that case and move to the next/previous
-			-- dictionary, mirroring west/east swipes (and KOReader's own
-			-- DictQuickLookup). Without them the key fell through to the
-			-- reader underneath and never reached the next dictionary.
-			ReadPrevResult = { { Device.input.group.PgBack } },
-			ReadNextResult = { { Device.input.group.PgFwd } },
+			NextPage = { { Device.input.group.PgFwd } },
+			PrevPage = { { Device.input.group.PgBack } },
 		}
 	end
 
@@ -680,6 +561,9 @@ function Card:init()
 	self.htmlwidget = self:makeHtmlWidget(content_width,
 		math.max(max_height - fixed_height, math.ceil(2 * LINE_HEIGHT * em) + Screen:scaleBySize(4)))
 	self:cropToText()
+	if self.start_at > 0 then
+		self.htmlwidget:scrollToRatio(self.start_at)
+	end
 	self.last_text = name_below or self.htmlwidget
 	self.height = fixed_height + self.htmlwidget:getSize().h
 
@@ -886,6 +770,9 @@ end
 function Card:cropToText()
 	local widget = self.htmlwidget
 	local text_height = widget:getSinglePageHeight() -- nil if there is more than one page
+	if text_height then
+		widget.ges_events.ScrollText = nil -- nothing to scroll: the card gets the swipe, which may close it
+	end
 	local height = text_height and math.max(text_height, Screen:scaleBySize(self.font_size)) + Screen:scaleBySize(4)
 	if height and height < widget.dimen.h then
 		widget.htmlbox_widget.dimen.h = height
@@ -895,426 +782,162 @@ function Card:cropToText()
 	end
 end
 
--- Builds the cascade breadcrumb strip (e.g. "... -> Patas -> Pelo -> ADN ->
--- Vivo -> Hidrocarburo"), or returns nil when there's nothing to show (fewer
--- than 2 steps in the trail). Words are built from the *end* backwards so the
--- most recent lookup (always kept, always bold) is guaranteed to fit; older
--- words are added while there's still room, and a leading "..." replaces
--- whatever didn't fit. The whole thing never exceeds `width`.
+-- The words looked up one from the other, the last one in bold: as many of them as there is room for, and "…" for those
+-- before them. A tap on a word goes back to it, a tap on "…" to the last one that it stands for.
 function Card:makeBreadcrumb(width)
-	local labels = self.breadcrumb_labels
-	if type(labels) ~= "table" or #labels <= 1 then
+	local words = self.breadcrumb_labels
+	if not words or #words < 2 then
 		return nil
 	end
 
-	local layout = self._layout
-	local face = Font:getFace("cfont", layout.breadcrumb_font_size)
-	local count = #labels
-	local arrow_text = BD.mirroredUILayout() and " ← " or " → "
-
-	local function measure(text, bold, max_width)
-		local probe = TextWidget:new({ text = text, face = face, bold = bold, max_width = max_width })
-		local w = probe:getSize().w
-		probe:free()
-		return w
+	local face = Font:getFace("cfont", self._layout.breadcrumb_font_size)
+	local function newWord(index, max_width, text)
+		return CardButton:new({
+			text = text or words[index],
+			face = face,
+			bold = index == #words,
+			max_width = max_width,
+			reach = Screen:scaleBySize(8),
+			callback = index < #words and self.breadcrumb_callback and function()
+				self.breadcrumb_callback(index)
+			end or nil,
+		})
 	end
+	local function newArrow()
+		return TextWidget:new({ text = BD.mirroredUILayout() and " ← " or " → ", face = face })
+	end
+	local start = newWord(0, nil, "…") -- 0: any but the last
+	local arrow = newArrow()
+	local arrow_width, start_width = arrow:getSize().w, start:getSize().w + arrow:getSize().w
+	arrow:free()
+	start:free()
 
-	local arrow_w = measure(arrow_text, false)
-	local ellipsis_w = measure(BREADCRUMB_ELLIPSIS_TEXT, false)
-
-	-- The current word and the one to go back to are always there. If one of them is a sentence, it loses its end.
-	local room = width - arrow_w - (count > 2 and ellipsis_w + arrow_w or 0)
-	local max_widths = { [count] = room - math.min(measure(labels[count - 1], false), math.floor(width / 3)) }
-	max_widths[count - 1] = room - measure(labels[count], true, max_widths[count])
-
-	-- Walk backwards from the last (current, bold) word, greedily including
-	-- older steps while they still fit alongside their arrow.
-	local included_from = count -- lowest index included so far
-	local used_width = 0
-
-	for i = count, 1, -1 do
-		local is_last = (i == count)
-		local word_w = measure(labels[i], is_last, max_widths[i])
-		local arrow_cost = is_last and 0 or arrow_w
-		local candidate_width = used_width + word_w + arrow_cost
-
-		-- Reserve room for a leading "... -> " unless this is already word 1
-		-- (in which case there's nothing left to truncate, so no ellipsis
-		-- needed and the full trail is used as-is).
-		local reserve = (i > 1) and (ellipsis_w + arrow_w) or 0
-
-		if i < count and candidate_width + reserve > width then
+	local row = { newWord(#words, math.floor(width * 0.6)) } -- it is in the heading as well, in full
+	local room = width - row[1]:getSize().w
+	local index = #words - 1
+	while index >= 1 do
+		local word = newWord(index, math.floor(width / 2))
+		local needed = word:getSize().w + arrow_width
+		if needed + (index > 1 and start_width or 0) > room then
+			word:free()
 			break
 		end
-
-		used_width = candidate_width
-		included_from = i
+		table.insert(row, 1, newArrow())
+		table.insert(row, 1, word)
+		room = room - needed
+		index = index - 1
 	end
-
-	local widgets = {}
-	local truncated = included_from > 1
-
-	if truncated then
-		table.insert(widgets, TextWidget:new({ text = BREADCRUMB_ELLIPSIS_TEXT, face = face }))
-		table.insert(widgets, TextWidget:new({ text = arrow_text, face = face }))
+	if index >= 1 then
+		table.insert(row, 1, newArrow())
+		table.insert(row, 1, newWord(index, nil, "…"))
 	end
-
-	for i = included_from, count do
-		local is_last = (i == count)
-		if is_last then
-			table.insert(widgets, BreadcrumbWord:new({ text = labels[i], face = face, bold = true, max_width = max_widths[i] }))
-		else
-			table.insert(widgets, BreadcrumbWord:new({
-				text = labels[i],
-				face = face,
-				bold = false,
-				max_width = max_widths[i],
-				callback = self.breadcrumb_callback and function()
-					self.breadcrumb_callback(i)
-				end,
-			}))
-			table.insert(widgets, TextWidget:new({ text = arrow_text, face = face }))
-		end
-	end
-
-	return HorizontalGroup:new(widgets)
+	return HorizontalGroup:new(row)
 end
 
--- Kindle style only: renders self.kindle_tabs (see the field comment above)
--- as a left-packed row of plain text tabs, one after another (never
--- stretched to fill the row like the footer's "justify" buttons), matching
--- the reference screenshot's "Dictionary  Wikipedia  Translate  Search"
--- line. "Dictionary" is always first; every other entry is a button the
--- user configured (text buttons AND buttons from other plugins), in exactly
--- the order the user set. Reuses BreadcrumbWord (a bare tappable label, no
--- border/background/padding of its own) instead of PreviewButton
--- specifically so the first tab's text lines up exactly flush with the
--- definition body's own left margin. The active tab (always "Dictionary")
--- is bold/black, carries a relatively thick bar underneath it, and is not
--- tappable; the others are plain-weight, gray, sit flush with the active
--- tab's baseline, and each tap directly runs that action.
---
--- Every tab is as wide as its own full text. If the whole row would be wider
--- than the popup, the gap between tabs shrinks first and, if that still isn't
--- enough, the font size is reduced a step at a time until every full label
--- fits on the one row. Only if even the smallest size is too large do the
--- longest labels lose their ends.
+-- The buttons of the Kindle style, on one line above the heading. The active one stands for the card itself.
 function Card:makeKindleTabsRow(width)
-	local tabs = self.kindle_tabs
-	if type(tabs) ~= "table" or #tabs == 0 then
-		return HorizontalGroup:new({})
+	local size = self._layout.breadcrumb_font_size + 2
+	local min_gap, max_gap = Screen:scaleBySize(8), Screen:scaleBySize(20)
+	local bar_height = Screen:scaleBySize(3)
+	local gaps = #self.kindle_tabs - 1
+
+	local function newText(text, tab, text_size)
+		return TextWidget:new({ text = text, face = Font:getFace("cfont", text_size), bold = tab.active })
 	end
+	local probe = newText("X", {}, size)
+	local height = probe:getSize().h
+	probe:free()
+	local labels, labels_width
+	local icon_size
+	labels, labels_width, size, icon_size = fitLabels(self.kindle_tabs, width - gaps * min_gap, size, size - 2, 12, height, function(...)
+		local word = newText(...)
+		local word_width = word:getSize().w
+		word:free()
+		return word_width
+	end)
+	local gap = gaps > 0 and math.max(min_gap, math.min(max_gap, math.floor((width - labels_width) / gaps))) or 0
 
-	local layout = self._layout
-	local base_font_size = layout.breadcrumb_font_size + 2
-	local min_font_size = math.max(8, base_font_size - 8)
-	local base_gap = Screen:scaleBySize(20)
-	local min_gap = Screen:scaleBySize(8)
-	local bar_thickness = Screen:scaleBySize(3)
-	local bar_gap = Screen:scaleBySize(3)
-	local gap_count = #tabs - 1
-
-	-- Total width of all the (full, untruncated) labels at a given font size,
-	-- and the width of each.
-	local function measureLabels(font_size)
-		local face = Font:getFace("cfont", font_size)
-		local total, widths = 0, {}
-		for _, tab in ipairs(tabs) do
-			local probe = TextWidget:new({
-				text = tab.label or "",
-				face = face,
-				bold = tab.active and true or false,
-			})
-			local size = probe:getSize()
-			total = total + (size and size.w or 0)
-			table.insert(widths, size and size.w or 0)
-			probe:free()
-		end
-		return face, total, widths
-	end
-
-	local function computeGap(labels_total)
-		if gap_count <= 0 then
-			return 0
-		end
-		local free = math.floor((width - labels_total) / gap_count)
-		return math.max(min_gap, math.min(base_gap, free))
-	end
-
-	local font_size = base_font_size
-	local face, labels_total, label_widths = measureLabels(font_size)
-	local gap = computeGap(labels_total)
-	while font_size > min_font_size and labels_total + gap * gap_count > width do
-		font_size = font_size - 1
-		face, labels_total, label_widths = measureLabels(font_size)
-		gap = computeGap(labels_total)
-	end
-	local max_label_width = getTextLimit(label_widths, width - gap * gap_count)
-
-	local widgets = {}
-	for index, tab in ipairs(tabs) do
+	local row = HorizontalGroup:new({})
+	for index, tab in ipairs(self.kindle_tabs) do
+		local label = labels[index]
 		if index > 1 then
-			table.insert(widgets, HorizontalSpan:new({ width = gap }))
+			table.insert(row, HorizontalSpan:new({ width = gap }))
 		end
-
-		local label = BreadcrumbWord:new({
-			text = tab.label,
-			face = face,
-			bold = tab.active and true or false,
-			-- Explicit pure black for the active tab (rather than leaving
-			-- fgcolor nil) so it never reads as a lighter default/gray on
-			-- devices where "unset" isn't quite black.
-			fgcolor = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_GRAY,
-			max_width = max_label_width,
-			callback = tab.callback,
-		})
-		local label_width = label:getSize() and label:getSize().w or 0
-
-		-- Underline indicator: a solid bar under the active tab only, the
-		-- same width as its label. Inactive tabs get an invisible spacer of
-		-- identical height so every tab's label still lines up on the same
-		-- baseline regardless of which one is active.
-		local indicator
-		if tab.active then
-			indicator = LineWidget:new({
-				background = Blitbuffer.COLOR_BLACK,
-				dimen = Geom:new({ w = label_width, h = bar_thickness }),
-			})
-		else
-			indicator = VerticalSpan:new({ width = bar_thickness })
-		end
-
-		table.insert(widgets, VerticalGroup:new({
-			align = "left",
-			label,
-			VerticalSpan:new({ width = bar_gap }),
-			indicator,
+		table.insert(row, VerticalGroup:new({
+			CardButton:new({
+				text = label.text,
+				icon = label.icon,
+				icon_file = label.icon_file,
+				icon_size = icon_size,
+				face = Font:getFace("cfont", size),
+				bold = tab.active,
+				fgcolor = not tab.active and Blitbuffer.COLOR_GRAY_4 or nil,
+				max_width = label.width,
+				height = height,
+				reach = math.floor(min_gap / 2),
+				callback = tab.callback,
+			}),
+			VerticalSpan:new({ width = bar_height }),
+			LineWidget:new({
+				background = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
+				dimen = Geom:new({ w = label.width, h = bar_height }),
+			}),
 		}))
 	end
-
-	return HorizontalGroup:new(widgets)
+	return row
 end
 
--- How large the buttons of the footer are: as large as the definition, unless they would make the card wider than the
--- screen. Then the gaps between them shrink first (Kobo), and the texts and icons next. If even the smallest size does
--- not help, the longest texts lose their ends.
--- Returns the font of the texts, the size of the icons, the gap, and the most that a text may be wide, or nil if there is
--- no such limit.
-function Card:fitButtons(button_specs, width)
-	local layout = self._layout
-	local gap_count = #button_specs - 1
-	local max_gap, text_margin = layout.button_row_separator_width, BUTTON_TEXT_MARGIN
-	local room = width - #button_specs * 2 * Size.padding.button
-	if layout.button_layout_mode == "compact_left" then
-		max_gap, text_margin = layout.button_compact_gap, 0
-		room = room - layout.content_padding_left - layout.content_padding_right
-	end
-
-	local size = self.font_size
-	while true do
-		local face = getFont(self.font_family, size)
-		local icon_size = math.floor(Screen:scaleBySize(ICON_SIZE * size / UI_FONT_SIZE) * (layout.button_icon_scale or 1))
-		local min_gap = math.min(max_gap, Screen:scaleBySize(size * 0.4)) -- with less, two names read like one
-		local texts, texts_width, others_width = {}, 0, gap_count * min_gap
-		for _, item in ipairs(button_specs) do
-			if item.spec.icon_file or item.spec.icon then
-				others_width = others_width + icon_size
-			else
-				local probe = TextWidget:new({ text = item.spec.text or "", face = face, bold = true })
-				table.insert(texts, probe:getSize().w)
-				probe:free()
-				texts_width = texts_width + texts[#texts]
-				others_width = others_width + text_margin
-			end
-		end
-		local spare = room - texts_width - others_width
-		if spare >= 0 then
-			return face, icon_size, math.min(max_gap, min_gap + math.floor(spare / math.max(1, gap_count)))
-		elseif size <= SMALLEST_BUTTON_SIZE then
-			return face, icon_size, min_gap, getTextLimit(texts, room - others_width)
-		end
-		local ratio = room / (texts_width + others_width)
-		size = math.max(SMALLEST_BUTTON_SIZE, math.min(size - 1, math.floor(size * ratio)))
-	end
-end
-
--- Builds the footer row of buttons.
---
--- IMPORTANT (issue: custom Button Text getting truncated like "Traduc..."):
--- in the "justify" layout mode (Classic/Kindle) each button now measures
--- the natural width its own label needs -- using the exact same face/bold
--- settings the button will render with -- and only then distributes any
--- leftover horizontal space evenly between the buttons. When the sum of
--- the natural widths already exceeds the available row width, fitButtons()
--- makes all labels smaller, so a fully visible (non-truncated) label is the
--- preferred outcome in every case. The ellipsis is only a last resort when
--- the sum genuinely cannot fit even at the smallest size.
+-- The buttons at the bottom: over the whole width, or side by side at the edge of the text (Kobo).
 function Card:makeButtons(width)
 	local layout = self._layout
+	local buttons = self.actions or {}
 	local scale = self.font_size / UI_FONT_SIZE
-	local button_height = Screen:scaleBySize(BUTTON_ROW_HEIGHT * scale)
-	local separator_width = layout.button_row_separator_width
-	local separator_color = layout.body_separator_color
-	local button_specs = {}
+	local height = Screen:scaleBySize(BUTTON_ROW_HEIGHT * scale * (layout.button_height_scale or 1))
+	local packed = layout.button_layout_mode == "compact_left"
+	local separator_width = packed and 0 or layout.button_row_separator_width
+	local padding = Screen:scaleBySize(packed and 8 or 5) -- on both sides of a label
+	local margin = packed and layout.content_padding_left - padding or 0
 
-	-- Dictionary-navigation (prev/next) and external-plugin buttons now
-	-- arrive as ordinary entries inside self.actions, in whatever order and
-	-- visibility the user picked from the KOReader settings menu, so they
-	-- aren't hardcoded here anymore. The settings gear button has been
-	-- removed from this popup; all configuration is managed exclusively
-	-- from the KOReader menu.
-	for index, action in ipairs(self.actions or {}) do
-		table.insert(button_specs, {
-			spec = action.spec or { icon = ICON_SEARCH },
+	local room = width - 2 * margin - (#buttons - 1) * separator_width - #buttons * 2 * padding
+	local labels, labels_width, size, icon_size = fitLabels(buttons, room,
+		math.floor(self.font_size * 0.9), math.ceil(self.font_size * 0.65), 12,
+		Screen:scaleBySize(ICON_SIZE * scale * (layout.button_icon_scale or 1)), function(text, _button, text_size)
+			local word = self:makeText(text, text_size / self.font_size, { bold = true })
+			local word_width = word:getSize().w
+			word:free()
+			return word_width
+		end)
+	local face, bold = getFont(self.font_family, size, true)
+	local spare = packed and 0 or math.max(0, room - labels_width)
+
+	local row = HorizontalGroup:new({ HorizontalSpan:new({ width = margin }) })
+	self.buttons = {} -- their widgets, in the same order
+	for index, button in ipairs(buttons) do
+		if index > 1 and separator_width > 0 then
+			table.insert(row, LineWidget:new({
+				background = layout.body_separator_color,
+				dimen = Geom:new({ w = separator_width, h = height }),
+			}))
+		end
+		local label = labels[index]
+		self.buttons[index] = CardButton:new({
+			text = label.text,
+			icon = label.icon,
+			icon_file = label.icon_file,
+			icon_size = icon_size,
+			face = face,
+			bold = bold,
+			max_width = label.width,
+			width = label.width + 2 * padding + math.floor(spare * index / #buttons) - math.floor(spare * (index - 1) / #buttons),
+			height = height,
+			disabled = button.disabled,
 			callback = function()
 				return self:onActionButton(index)
 			end,
 		})
+		table.insert(row, self.buttons[index])
 	end
-
-	local button_count = #button_specs
-	if button_count == 0 then
-		-- No footer actions to show at all: render an empty, zero-height
-		-- row instead of dividing by zero below.
-		return HorizontalGroup:new({})
-	end
-
-	local button_face, icon_size, gap, max_text_width = self:fitButtons(button_specs, width)
-
-	-- Kobo's reference footer: small, natural-width icon buttons packed
-	-- together and pinned to the left, with the rest of the row left empty
-	-- -- never stretched/justified to fill the full width like Classic.
-	if layout.button_layout_mode == "compact_left" then
-		local compact_height = math.floor(button_height * (layout.button_height_scale or 1))
-
-		local function makeCompactButton(spec, callback)
-			spec = spec or {}
-			return PreviewButton:new({
-				text = spec.text,
-				icon = spec.icon,
-				icon_file = spec.icon_file,
-				face = button_face,
-				disabled = spec.disabled,
-				width = nil,
-				auto_width = true, -- natural width, not stretched to fill a slot
-				no_truncate = true,
-				max_text_width = max_text_width,
-				height = compact_height,
-				icon_width = icon_size,
-				icon_height = icon_size,
-				show_parent = self,
-				callback = callback,
-			})
-		end
-
-		local widgets = {}
-		for index, item in ipairs(button_specs) do
-			if index > 1 and gap > 0 then
-				table.insert(widgets, HorizontalSpan:new({ width = gap }))
-			end
-			table.insert(widgets, makeCompactButton(item.spec, item.callback))
-		end
-
-		-- Left-align the packed group within the full row width, but start
-		-- it at the same left margin as the rest of the popup's content
-		-- (content_padding_left) instead of flush against the card's inner
-		-- edge -- otherwise the icon column reads as detached/misaligned
-		-- from the headword, dictionary name and definition above it. The
-		-- group itself stays at its natural (smaller) size, with an
-		-- invisible spacer absorbing whatever width is left over on the
-		-- right, so buttons never get stretched or redistributed across
-		-- the row.
-		local left_margin = layout.content_padding_left or 0
-		local group = HorizontalGroup:new(widgets)
-		local group_width = group:getSize().w or 0
-		local leftover = math.max(0, width - left_margin - group_width)
-		return HorizontalGroup:new({
-			HorizontalSpan:new({ width = left_margin }),
-			group,
-			HorizontalSpan:new({ width = leftover }),
-		})
-	end
-
-	-- "justify" layout mode (Classic/Kindle): the row fills the full width.
-	-- Each button's *minimum* width is measured from its own label / icon
-	-- first so a long custom Button Text ("Traducir palabra", ...) still
-	-- gets a slot wide enough to render it whole whenever the row can
-	-- afford it, and never gets ellipsised while there's still slack to
-	-- distribute.
-	local separator_count = math.max(0, button_count - 1)
-	local available_button_width = math.max(1, width - separator_width * separator_count)
-
-	local min_widths = {}
-	local total_min = 0
-	for index, item in ipairs(button_specs) do
-		local spec = item.spec or {}
-		local min_w
-		if spec.icon_file or spec.icon then
-			min_w = icon_size + 2 * Size.padding.button
-		else
-			local probe = TextWidget:new({
-				text = spec.text or "",
-				face = button_face,
-				bold = true,
-				max_width = max_text_width,
-			})
-			local sz = probe:getSize()
-			probe:free()
-			min_w = (sz and sz.w or 0) + 2 * Size.padding.button + BUTTON_TEXT_MARGIN
-		end
-		min_widths[index] = min_w
-		total_min = total_min + min_w
-	end
-
-	local extra = available_button_width - total_min
-	local per_button_extra = math.floor(extra / button_count)
-	local extra_remainder = extra - per_button_extra * button_count
-
-	local function getButtonWidth(index)
-		local w = min_widths[index] + per_button_extra
-		if index <= extra_remainder then
-			w = w + 1
-		end
-		return w
-	end
-
-	local function makeButton(spec, callback, index)
-		spec = spec or {}
-		return PreviewButton:new({
-			text = spec.text,
-			icon = spec.icon,
-			icon_file = spec.icon_file,
-			face = button_face,
-			disabled = spec.disabled,
-			width = getButtonWidth(index),
-			max_text_width = max_text_width,
-			height = button_height,
-			icon_width = icon_size,
-			icon_height = icon_size,
-			show_parent = self,
-			callback = callback,
-		})
-	end
-
-	local function makeSeparator()
-		return LineWidget:new({
-			background = separator_color,
-			dimen = Geom:new({
-				w = separator_width,
-				h = button_height,
-			}),
-		})
-	end
-
-	local widgets = {}
-	for index, item in ipairs(button_specs) do
-		if index > 1 then
-			table.insert(widgets, makeSeparator())
-		end
-		table.insert(widgets, makeButton(item.spec, item.callback, index))
-	end
-
-	return HorizontalGroup:new(widgets)
+	return row
 end
 
 function Card:onShow()
@@ -1401,25 +1024,6 @@ function Card:onNextDictionary()
 	return true
 end
 
--- Physical PgFwd/PgBack reaching the popup itself means the definition body
--- is already at its end (PgFwd) or start (PgBack): the inner scroll widget
--- consumes the key otherwise. Same code path as the swipe gestures.
--- With a single result there is nothing to switch to, so the key is left
--- unhandled and behaves exactly as before.
-function Card:onReadNextResult()
-	if not self.result_count or self.result_count <= 1 then
-		return false
-	end
-	return self:onNextDictionary()
-end
-
-function Card:onReadPrevResult()
-	if not self.result_count or self.result_count <= 1 then
-		return false
-	end
-	return self:onPrevDictionary()
-end
-
 function Card:onTapClose(_arg, ges)
 	if
 		ges
@@ -1496,12 +1100,27 @@ function Card:onHoldReleaseOnCard(_arg, ges)
 	return ok
 end
 
+-- The page-turn buttons get here when the definition has no more pages that way: they go on to the next entry, or back
+-- to the end of the previous one.
+function Card:onNextPage()
+	if self.next_callback and self.result_count > 1 then
+		self.next_callback()
+	end
+	return true
+end
+
+function Card:onPrevPage()
+	if self.prev_callback and self.result_count > 1 then
+		self.prev_callback(1)
+	end
+	return true
+end
+
 function Card:onSwipeFollow(_arg, ges)
 	if not ges or not ges.direction then
 		return false
 	end
 
-	-- Where the interface runs from right to left, so do swipes, like those on a page.
 	local direction = BD.flipDirectionIfMirroredUILayout(ges.direction)
 	if direction == "west" then
 		return self:onNextDictionary()
@@ -1567,10 +1186,9 @@ function SmallMenu:init()
 	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
 	local font_size = self.font_size or UI_FONT_SIZE
 	local row_height = Screen:scaleBySize(BUTTON_ROW_HEIGHT * (font_size / UI_FONT_SIZE) * (layout.button_height_scale or 1))
-	-- Small horizontal margin only, on top of the padding PreviewButton
-	-- already bakes into label_width below -- this menu should hug the
-	-- longest label (e.g. "Highlight") rather than pad it out with extra
-	-- empty space on either side.
+	-- Small horizontal margin only: this menu should hug the longest label
+	-- (e.g. "Highlight") rather than pad it out with extra empty space on
+	-- either side.
 	local row_padding_h = Screen:scaleBySize(4) -- inside the card, left/right of each label
 	-- Only a small safety floor (not a target width): this menu is meant to
 	-- hug the longest button label, not pad every row out to some fixed
@@ -1588,14 +1206,6 @@ function SmallMenu:init()
 	-- stretching edge to edge: measure each label once, up front, so every
 	-- row shares one common width and the separator lines line up exactly
 	-- with the card's inner edges.
-	--
-	-- PreviewButton subtracts its OWN internal padding (Size.padding.button
-	-- on each side) from whatever width it's given to compute the label's
-	-- max_width -- so sizing the row to exactly label_width left no room
-	-- for that padding, and the longest label's own button ended up
-	-- clipping its own text with an ellipsis. Add that padding back (plus a
-	-- little extra breathing room) here so the measured width and the
-	-- button's actual available text width always agree.
 	local label_width = 0
 	for _, action in ipairs(self.actions or {}) do
 		local probe = TextWidget:new({ text = action.text or "", face = face })
@@ -1630,16 +1240,13 @@ function SmallMenu:init()
 				dimen = Geom:new({ w = full_row_width, h = border_thickness }),
 			}))
 		end
-		local button = PreviewButton:new({
+		local button = CardButton:new({
 			text = action.text,
 			face = face,
-			align = "center", -- centered label, like the native prompt's rows
-			bold = false,
+			max_width = row_width - 2 * Size.padding.button,
 			width = row_width,
-			no_truncate = true,
 			height = row_height,
 			disabled = action.disabled,
-			show_parent = self,
 			callback = action.callback,
 		})
 		-- The horizontal margin around the button now lives here, on the
@@ -1772,20 +1379,18 @@ function SmallMenu:getWindowBehind()
 	end
 end
 
--- This menu has no use for swipes, long-presses and most keys, nor for taps
--- beside it: they are meant for the window right behind it (the dictionary
--- card, or KOReader's own dictionary window while the card is turned off), so
--- they are handed to it. Just returning false would not do: UIManager only
--- offers them to the topmost window.
+-- This menu has no use for swipes, long-presses and most keys, nor for taps beside it. They are meant for the window
+-- right behind it: the card, or KOReader's own dictionary window while the card is turned off. UIManager only offers them
+-- to the window on top, so they are handed on from here.
 function SmallMenu:passOn(event_name, input)
 	local below = self:getWindowBehind()
-	if below and self.plugin and below ~= self.plugin.ui then
+	if below and below ~= self.plugin.ui then
 		below:handleEvent(Event:new(event_name, input))
 		if below.dict_frame and not UIManager:isWidgetShown(below) then
 			self:onClose() -- KOReader's window has closed, as it does for Shift and Back
 		end
-	elseif self.plugin and event_name == "Gesture" and input.ges == "hold" then
-		return self.plugin:restartSelection(input) -- only the book behind it
+	elseif event_name == "Gesture" and input.ges == "hold" then
+		return self.plugin:restartSelection(input) -- only the book is behind it
 	end
 	return true
 end
@@ -1806,8 +1411,7 @@ end
 -- the finger went down decides that for the whole gesture, so a selection
 -- being dragged in the card is not cut off when it passes over the menu.
 function SmallMenu:onHoldStartText(_arg, ges)
-	self.held_on_menu = ges and ges.pos and self.card and self.card.dimen
-		and not ges.pos:notIntersectWith(self.card.dimen)
+	self.held_on_menu = not ges.pos:notIntersectWith(self.card.dimen)
 	return self.held_on_menu or self:passOn("Gesture", ges)
 end
 
@@ -1819,39 +1423,19 @@ function SmallMenu:onHoldReleaseText(_arg, ges)
 	return self.held_on_menu or self:passOn("Gesture", ges)
 end
 
--- Tap-outside-to-close, but careful never to swallow a tap meant for the
--- dictionary card shown alongside this menu (see feature request #2): a tap
--- lands in exactly one of three places, and only the third one is ours to
--- consume.
+-- A tap beside this menu closes it, unless it is on the card, which goes on beside it.
 function SmallMenu:onTapClose(_arg, ges)
-	if not (ges and ges.pos) then
-		return false
+	if not ges.pos:notIntersectWith(self.card.dimen) then
+		return true -- between two buttons
 	end
-
-	-- 1. Tap landed on our own card. Its buttons have had their chance, so it
-	-- was beside them: not a tap for the dictionary card, which would close.
-	if self.card and self.card.dimen and not ges.pos:notIntersectWith(self.card.dimen) then
-		return true
-	end
-
-	-- 2. Tap landed on the dictionary card shown alongside this menu (its
-	-- own buttons, swipe-to-change-dictionary zone, etc.): never swallow
-	-- that here. The dictionary popup underneath handles it itself -- this
-	-- is what keeps the dictionary fully interactive while this menu is
-	-- still open, instead of this menu's full-screen catch-all eating every
-	-- tap not meant for it.
-	local dict_popup = self.plugin and self.plugin.current_popup
-	local dict_dimen = dict_popup and dict_popup.container and dict_popup.container.dimen
-	if dict_dimen and not ges.pos:notIntersectWith(dict_dimen) then
+	local card = self.plugin.current_popup
+	local card_area = card and card.container and card.container.dimen
+	if card_area and not ges.pos:notIntersectWith(card_area) then
 		return self:passOn("Gesture", ges)
 	end
-
-	-- 3. Outside both boxes: close this menu, and let the tap go on to the
-	-- dictionary behind it, which closes as well. That may be KOReader's own
-	-- window, if the card is turned off, and the tap on one of its buttons.
 	local below = self:getWindowBehind()
 	self:onClose()
-	if below and self.plugin and below ~= self.plugin.ui then
+	if below and below ~= self.plugin.ui then
 		below:handleEvent(Event:new("Gesture", ges))
 	end
 	return true

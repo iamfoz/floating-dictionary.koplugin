@@ -46,20 +46,19 @@ return function(t)
         end
         return table.concat(rows, ", ")
     end
-    local function letters() -- on the card
+    local function on_card()
         t:close_windows()
         t:hold(t:word_box("river"))
         t:wait(0.5)
-        local found = {}
-        t:walk(t:card(), function(w)
-            if w.onTapSelectButton and w.text then
-                found[#found + 1] = w.text
-            end
-        end)
+        local ids = {}
+        for i, action in ipairs(t:card().actions) do
+            ids[i] = action.id
+        end
         t:close_card()
-        return table.concat(found, " ")
+        return table.concat(ids, " ")
     end
-    t:eq(letters(), "P H W S T O T N", "the buttons of other plugins come last, before the arrow")
+    t:eq(on_card(), "nav_prev highlight wikipedia vocabulary translate ext:rig_one ext:rig_two nav_next",
+        "the buttons of other plugins come last, before the arrow")
     menu = t:open_menu("Floating Dictionary", "Context menu", "Other plugins")
     -- Vocabulary Builder has two buttons for its quiz.
     t:eq(places(), "6. Forgot (shown), 7. Got it (shown), 8. One (shown), 9. Two (shown)", "their places")
@@ -72,5 +71,6 @@ return function(t)
     t:eq(places(), "1. One (shown), 7. Forgot (shown), 8. Got it (shown), 9. Two (shown)", "and no further")
     t:tap_row(menu, "Move down: One")
     t:tap_row(menu, "Move down: One")
-    t:eq(letters(), "P H O W S T T N", "on the card, it is between two of the card's own buttons")
+    t:eq(on_card(), "nav_prev highlight ext:rig_one wikipedia vocabulary translate ext:rig_two nav_next",
+        "on the card, it is between two of the card's own buttons")
 end

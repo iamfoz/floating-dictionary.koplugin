@@ -67,13 +67,10 @@ return function(t)
         t:hold(box or river)
         t:wait(0.4)
     end
-    -- The card has only the first letters of the names, but for the tabs of the Kindle style.
-    local function on_card(name, tab)
+    -- label: what the plugin wants the button to say, if that is not its name
+    local function on_card(name, label)
         return t:walk(t:card(), function(w)
-            if t.variant == "kindle" then
-                return w.onTapBreadcrumbWord and w.text == (tab or name)
-            end
-            return w.onTapSelectButton and w.text == name:sub(1, 1)
+            return w.onTapSelectButton and w.text == (label or name)
         end)
     end
     local function in_menu(label)

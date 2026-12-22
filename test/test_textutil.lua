@@ -8,13 +8,6 @@ T.add("textutil: chars never splits a letter", function()
     T.eq(table.concat(TextUtil.chars("a\224\128\128b\237\160\128c\244\144\128\128d\195\169\169")), "abcdé", "and what no letter has")
 end)
 
-T.add("textutil: initial", function()
-    T.eq(TextUtil.initial("highlight"), "H")
-    T.eq(TextUtil.initial("中文"), "中")
-    T.eq(TextUtil.initial(""), "?")
-    T.eq(TextUtil.initial(nil), "?")
-end)
-
 T.add("textutil: forms of one word begin the same", function()
     for _, pair in ipairs({ { "sensata", "sensato" }, { "sensata", "sensatez" }, { "niñas", "niña" }, { "Casas", "casa" }, { "light", "light" } }) do
         assert(TextUtil.sameBeginning(pair[1], pair[2]), pair[1] .. " / " .. pair[2])

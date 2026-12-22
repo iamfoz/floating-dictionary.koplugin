@@ -78,12 +78,6 @@ function TextUtil.sameBeginning(a, b)
 	return same > 0 and same * 3 >= math.max(#a, #b) * 2
 end
 
--- The first letter as a capital, for a button without room for its name.
-function TextUtil.initial(text)
-	local first = chars_of(text)[1]
-	return first and TextUtil.upper(first) or "?"
-end
-
 local function set(text)
 	local members = {}
 	for _, char in ipairs(chars_of(text)) do

@@ -1,4 +1,5 @@
 local Device = require("device")
+local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local Font = require("ui/font")
@@ -144,22 +145,14 @@ local POPUP_BORDER_DARKNESS_MIN = 0.0
 local POPUP_BORDER_DARKNESS_MAX = 1.0
 local POPUP_BORDER_DARKNESS_STEP = 0.1
 
-local ICON_SEARCH = "appbar.search"
-
 local SETTING_ENABLED = "floatingdictionary_enabled"
 local SETTING_VISIBLE_ACTIONS = "floatingdictionary_visible_actions"
 local SETTING_ACTIONS_ORDER = "floatingdictionary_actions_order"
 local SETTING_SMALL_MENU_BUTTONS = "floatingdictionary_smallmenu_buttons"
--- Per-action custom footer button labels. Only actions that render as a
--- text-fallback button (see getActionIconSpec) are
--- affected; an empty/unset entry means "use the default initial letter".
+-- The reader's own text for a button of the card, by the id of its action.
 local SETTING_ACTION_CUSTOM_LABELS = "floatingdictionary_action_custom_labels"
--- Per-action custom SVG icon, chosen from floatingdictionary-images/. When
--- set for an action, it takes priority over that action's custom text label
--- (see getActionIconSpec/getActionCustomIcon below); when the referenced
--- file is missing (e.g. deleted after being selected), the button falls
--- back to the text label, then to the default initial letter, exactly as
--- if no icon had ever been chosen.
+-- The same for an icon, a file in floatingdictionary-images/. It wins over the
+-- text, as long as the file is there (see newButton).
 local SETTING_ACTION_CUSTOM_ICONS = "floatingdictionary_action_custom_icons"
 -- Name of the folder (inside the plugin's own directory) the user drops
 -- their own .svg files into for use as button icons.
@@ -368,19 +361,13 @@ local SMALL_MENU_DEFAULT_BUTTONS = {
 	ACTION_VOCABULARY,
 }
 
--- Text-fallback footer buttons (used when no icon file is available) show
--- only the capitalized first letter of the label by default, so they always
--- fit the narrow button width regardless of translation length (e.g.
--- "Highlight" -> "H") instead of being clipped mid-word. The user can
--- override this per-button with their own short text from "Buttons shown in
--- preview" -- see getActionButtonLabel/getActionIconSpec below; an empty or
--- reset field simply falls back to this same initial-letter behavior.
-local PLUGIN_ICON_EXTENSIONS = { ".svg", ".png" }
-local PLUGIN_ICON_CANDIDATES = {
-	[ACTION_HIGHLIGHT] = { "highlight", "floatingdictionary.highlight" },
-	[ACTION_WIKIPEDIA] = { "wikipedia", "floatingdictionary.wikipedia" },
-	[ACTION_VOCABULARY] = { "vocabulary", "floatingdictionary.vocabulary" },
-	[ACTION_TRANSLATE] = { "translate", "floatingdictionary.translate" },
+-- The icons that take the place of the names of the buttons when the card is too narrow for them.
+local ACTION_ICONS = {
+	[ACTION_HIGHLIGHT] = "RESALTADOR.svg",
+	[ACTION_SEARCH_BOOK] = "LUPA.svg",
+	[ACTION_WIKIPEDIA] = "WIKIPEDIA.svg",
+	[ACTION_VOCABULARY] = "VOCABULARIO.svg",
+	[ACTION_TRANSLATE] = "TRADUCTOR.svg",
 }
 
 -- Small helpers --------------------------------------------------------------
@@ -435,7 +422,6 @@ function FloatingDictionary:init()
 	self.native_dict_popup_active = false
 	self.native_dict_popup_count = 0
 	self.selection_snapshot = nil
-	self.plugin_icon_cache = {}
 	self.close_review_popup = nil
 	self._suspended = false
 	self.pending_word_review_task = nil
@@ -2069,7 +2055,7 @@ function FloatingDictionary:genOtherPluginsMenu()
 		text_func = function()
 			local action = self:getActionById(self._other_plugin_selected)
 			local custom = self:getActionCustomLabel(self._other_plugin_selected)
-			local current = custom or (action and TextUtil.initial(action.short_label or action.label)) or "?"
+			local current = custom or action and (action.short_label or action.label) or "?"
 			return T(_("Button text: %1 (currently \"%2\")"),
 				action and action.label or self._other_plugin_selected, current)
 		end,
@@ -2115,16 +2101,8 @@ function FloatingDictionary:genOtherPluginsMenu()
 	return items
 end
 
--- Custom footer button labels ------------------------------------------------
--- Lets the user replace the single-letter fallback text of a footer button
--- (e.g. "H" for Highlight) with their own short text of choice. Purely
--- cosmetic: it only changes what getActionIconSpec renders as the button's
--- text-fallback label, never the action itself, its icon (when a plugin
--- icon file is present, that still wins over any text label, exactly as
--- before), its visibility, or its order. Stored as {action_id -> string},
--- trimmed on save; an empty/whitespace-only value is treated as "not set"
--- so the button reverts to the default initial letter, matching the
--- "leave blank or reset to restore default" behavior asked for.
+-- The reader's own text for a button ("Buttons shown in preview" > "Button text"),
+-- kept as { action_id = text }. Without one, the button shows the name of its action.
 function FloatingDictionary:getActionCustomLabelsSetting()
 	local saved = G_reader_settings:readSetting(SETTING_ACTION_CUSTOM_LABELS)
 	if type(saved) ~= "table" then
@@ -2133,8 +2111,7 @@ function FloatingDictionary:getActionCustomLabelsSetting()
 	return saved
 end
 
--- Returns the user's custom label for action_id, or nil if none is set (in
--- which case callers should fall back to the default initial letter).
+-- The reader's own text for an action, or nil without one.
 function FloatingDictionary:getActionCustomLabel(action_id)
 	local saved = self:getActionCustomLabelsSetting()
 	local label = saved[action_id]
@@ -2161,28 +2138,9 @@ function FloatingDictionary:setActionCustomLabel(action_id, new_label)
 	G_reader_settings:saveSetting(SETTING_ACTION_CUSTOM_LABELS, saved)
 end
 
--- The text actually shown on a text-fallback footer button: the user's
--- custom label when set, otherwise the default single-letter initial.
-function FloatingDictionary:getActionButtonLabel(action)
-	if not action then
-		return "?"
-	end
-	local custom = self:getActionCustomLabel(action.id)
-	if custom then
-		return custom
-	end
-	return TextUtil.initial(action.short_label or action.label)
-end
-
--- Custom footer button SVG icons ---------------------------------------------
--- Lets the user pick a .svg file from floatingdictionary-images/ (a folder
--- living directly inside the plugin's own install directory, alongside
--- main.lua) to use as a button's icon instead of a text label. Selecting an
--- icon does not erase any custom text the user previously typed for that
--- button (see showActionCustomLabelDialog) -- it simply takes priority over
--- it while set (getActionIconSpec below), exactly the same relationship the
--- plugin's own bundled icons/ already had with text labels. Clearing the
--- icon (via "None (use text)") reveals that text label again unchanged.
+-- The reader's own icon for a button, from the folder with the icons of the plugin,
+-- to which files can be added. It hides the reader's own text, which shows again once
+-- "None (use text)" is chosen.
 function FloatingDictionary:getCustomIconsDir()
 	if not self.path or self.path == "" then
 		return nil
@@ -2231,13 +2189,8 @@ function FloatingDictionary:getActionCustomIconsSetting()
 	return saved
 end
 
--- Returns the full path to action_id's chosen icon file, or nil if none is
--- set *or* the previously chosen file no longer exists on disk -- the
--- caller (getActionIconSpec) treats both cases identically, which is what
--- gives the "deleted file -> automatically falls back" behavior asked for.
--- Deliberately does not delete the now-dangling setting entry here: if the
--- file reappears later (e.g. restored from a backup), the plugin picks it
--- back up automatically with no extra step from the user.
+-- The path of the icon chosen for an action, or nil if there is none or its file is
+-- gone. The choice is kept, so it holds again when the file is back.
 function FloatingDictionary:getActionCustomIcon(action_id)
 	local saved = self:getActionCustomIconsSetting()
 	local filename = saved[action_id]
@@ -2759,68 +2712,27 @@ function FloatingDictionary:getVisibleActions()
 	return visible
 end
 
-function FloatingDictionary:getPluginIconFile(action_id)
-	self.plugin_icon_cache = self.plugin_icon_cache or {}
-	if self.plugin_icon_cache[action_id] ~= nil then
-		return self.plugin_icon_cache[action_id] or nil
+-- What stands on the button for an action: the icon or the text that the reader chose for it, or else its name. If the
+-- row is too narrow for the names, an icon can take their place, or a shorter name in the tab row of the Kindle style.
+function FloatingDictionary:newButton(action, is_tab)
+	local icon, text = self:getActionCustomIcon(action.id), self:getActionCustomLabel(action.id)
+	if icon then
+		return { id = action.id, icon_file = icon, icon_first = true }
+	elseif text then
+		return { id = action.id, label = text }
+	elseif action.kind == "nav_prev" or action.kind == "nav_next" then
+		local points_left = (action.kind == "nav_prev") ~= BD.mirroredUILayout()
+		return { id = action.id, icon = points_left and "chevron.left" or "chevron.right", icon_first = true }
+	elseif is_tab then
+		return { id = action.id, label = action.label, short_label = action.short_label }
 	end
-
-	local candidates = PLUGIN_ICON_CANDIDATES[action_id]
-	if not candidates or not self.path or self.path == "" then
-		self.plugin_icon_cache[action_id] = false
-		return nil
-	end
-
-	local icons_dir = self.path .. "/icons"
-	for _, basename in ipairs(candidates) do
-		for _, ext in ipairs(PLUGIN_ICON_EXTENSIONS) do
-			local path = icons_dir .. "/" .. basename .. ext
-			if fileExists(path) then
-				self.plugin_icon_cache[action_id] = path
-				return path
-			end
-		end
-	end
-
-	self.plugin_icon_cache[action_id] = false
-	return nil
-end
-
--- Icon (or text-fallback) spec for a single footer button. Priority order:
--- 1. User-chosen custom SVG icon (floatingdictionary-images/), if set and
---    the file still exists.
--- 2. This plugin's own bundled icon (icons/), if present for this action.
--- 3. Text label -- the user's custom text if set, otherwise the default
---    single-letter initial.
--- A custom icon whose file has since been deleted is treated as "not set"
--- by getActionCustomIcon, so step 3 (not a blank/broken button) is what the
--- user sees in that case. Every action in ACTIONS goes through this same
--- three-step chain -- none is hardcoded to a fixed icon/text anymore, so
--- every button is equally customizable via "Buttons shown in preview".
-function FloatingDictionary:getActionIconSpec(action_id)
-	local action = self:getActionById(action_id)
-	if not action then
-		return { icon = ICON_SEARCH }
-	end
-
-	local custom_icon = self:getActionCustomIcon(action_id)
-	if custom_icon then
-		return { icon_file = custom_icon }
-	end
-
-	local plugin_icon = self:getPluginIconFile(action_id)
-	if plugin_icon then
-		return { icon_file = plugin_icon }
-	end
-
-	-- Fallback intentionally uses gettext labels from KOReader's catalog,
-	-- unless the user has set their own custom text for this button (see
-	-- getActionButtonLabel). Reduced to a single capitalized initial by
-	-- default so it always fits the button instead of being cut off; a
-	-- custom label is shown as-is, and makeButtons() sizes the button to
-	-- the label's own natural width so even a long custom label renders
-	-- in full as long as the row has room for it.
-	return { text = self:getActionButtonLabel(action) }
+	local bundled_icon = ACTION_ICONS[action.id] and self:getCustomIconsDir()
+	bundled_icon = bundled_icon and bundled_icon .. "/" .. ACTION_ICONS[action.id]
+	return {
+		id = action.id,
+		label = action.short_label or action.label,
+		icon_file = bundled_icon and fileExists(bundled_icon) and bundled_icon or nil,
+	}
 end
 
 -- Same pattern as genDictionaryOrderMenu: tap a row (radio) to select a
@@ -2926,7 +2838,7 @@ function FloatingDictionary:genVisibleActionsMenu()
 		text_func = function()
 			local action = self:getActionById(self._action_order_selected)
 			local custom = self:getActionCustomLabel(self._action_order_selected)
-			local current = custom or (action and TextUtil.initial(action.short_label or action.label)) or "?"
+			local current = custom or action and (action.short_label or action.label) or "?"
 			return T(_("Button text: %1 (currently \"%2\")"),
 				action and action.label or self._action_order_selected, current)
 		end,
@@ -2976,8 +2888,7 @@ end
 -- custom label. Reuses the same InputDialog pattern as the other numeric
 -- dialogs above (showCardHeightDialog, etc.), just with a plain text field
 -- instead of input_type = "number". Leaving the field blank and saving
--- clears the custom label, which makes the button fall back to its default
--- initial letter -- exactly the "leave empty to reset" behavior asked for.
+-- clears the custom label, and the button shows the name of its action again.
 -- A separate "Reset to default" button is also offered for a one-tap clear
 -- without having to manually empty the field first.
 function FloatingDictionary:showActionCustomLabelDialog(action_id, touchmenu_instance, refresh_menu_func, opts)
@@ -2997,9 +2908,9 @@ function FloatingDictionary:showActionCustomLabelDialog(action_id, touchmenu_ins
 	dialog = InputDialog:new{
 		title = T(_("Button text: %1"), action.label),
 		description = opts.description
-			or _("Text shown on this button in the popup. Leave blank to use the default single-letter icon."),
+			or _("Text for this button of the card. Leave it empty to show the name of the action."),
 		input = current or "",
-		input_hint = opts.input_hint or TextUtil.initial(action.short_label or action.label),
+		input_hint = opts.input_hint or action.short_label or action.label,
 		buttons = {
 			{
 				{
@@ -4446,6 +4357,7 @@ function FloatingDictionary:newCard(word, result, number, count, fields)
 			css = is_html and result.css,
 		}),
 		html_resource_directory = result.dictionary_resource_directory,
+		result_number = number,
 		result_count = count,
 		style_id = style_id,
 		font_family = font_family,
@@ -4721,7 +4633,7 @@ function FloatingDictionary:followDictionaryLink(dict_self, dictionary, link)
 end
 
 -- Tapping a non-current breadcrumb word: close every card cascaded after it,
--- then re-render that card. Tapping the current (bold, last) word is a no-op.
+-- then show that one again. Tapping the current (bold, last) word is a no-op.
 function FloatingDictionary:onBreadcrumbSelect(index)
 	if type(index) ~= "number" or index < 1 or index >= #self.cascade_history then
 		return true
@@ -4848,7 +4760,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		return true
 	end
 
-	local function showResult(index)
+	-- start_at: see Card.start_at
+	local function showResult(index, start_at)
 		current_index = normalizeResultIndex(index, preview_count)
 		top.index = current_index -- to find it again when going back in the trail
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
@@ -4890,33 +4803,30 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			-- plugin buttons interleaved as they set them). Nothing is
 			-- reordered here: Dictionary first, then that order as-is.
 			for _, action in ipairs(self:getVisibleActions()) do
-				-- The user's own Button Text wins over the default name.
-				local tab_label = self:getActionCustomLabel(action.id) or action.label
 				if action.id == ACTION_HIGHLIGHT and nothing_selected then
 					-- no tab
 				elseif not action.kind then
-					local tab_action_id = action.id
-					table.insert(kindle_tabs, {
-						label = tab_label,
-						callback = function()
-							return self:runAction(
-								tab_action_id, dict_self, search_text, top, result)
-						end,
-					})
+					local tab = self:newButton(action, true)
+					tab.callback = function()
+						return self:runAction(action.id, dict_self, search_text, top, result)
+					end
+					table.insert(kindle_tabs, tab)
 				elseif action.kind == "external_button" then
-					local button = plugin_buttons[action.id]
-					if button and not button.is_disabled then
-						table.insert(kindle_tabs, {
-							label = self:getActionCustomLabel(action.id) or button.label,
-							callback = function()
-								-- Same as a footer button tap: close this card,
-								-- then run the plugin's own callback.
-								if popup then
-									UIManager:close(popup)
-								end
-								return self:runExternalButtonCallback(dict_self, button)
-							end,
-						})
+					local plugin_button = plugin_buttons[action.id]
+					if plugin_button and not plugin_button.is_disabled then
+						local tab = self:newButton(action, true)
+						if tab.label then
+							tab.label, tab.short_label = self:getActionCustomLabel(action.id) or plugin_button.label, nil
+						end
+						tab.callback = function()
+							-- Same as a footer button tap: close this card,
+							-- then run the plugin's own callback.
+							if popup then
+								UIManager:close(popup)
+							end
+							return self:runExternalButtonCallback(dict_self, plugin_button)
+						end
+						table.insert(kindle_tabs, tab)
 					end
 					-- Nav arrows (prev/next) are the only kind that stays
 					-- on the footer.
@@ -4931,53 +4841,35 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			-- down here. Only the prev/next arrows stay on the footer.
 			if kindle_tabs_shown and (not action.kind or action.kind == "external_button") then
 				-- skip
-			elseif action.kind == "nav_prev" then
-				local spec = self:getActionIconSpec(action.id)
-				spec.disabled = preview_count <= 1
-				table.insert(action_specs, {
-					spec = spec,
-					callback = function()
-						if preview_count > 1 then
-							return showResult(current_index - 1)
-						end
-					end,
-				})
-			elseif action.kind == "nav_next" then
-				local spec = self:getActionIconSpec(action.id)
-				spec.disabled = preview_count <= 1
-				table.insert(action_specs, {
-					spec = spec,
-					callback = function()
-						if preview_count > 1 then
-							return showResult(current_index + 1)
-						end
-					end,
-				})
+			elseif action.kind == "nav_prev" or action.kind == "nav_next" then
+				local button = self:newButton(action)
+				button.disabled = preview_count <= 1
+				button.callback = function()
+					return showResult(current_index + (action.kind == "nav_next" and 1 or -1))
+				end
+				table.insert(action_specs, button)
 			elseif action.kind == "external_button" then
-				local button = plugin_buttons[action.id]
-				if button then
-					local spec = self:getActionIconSpec(action.id)
-					spec.disabled = button.is_disabled
-					table.insert(action_specs, {
-						spec = spec,
-						callback = function()
-							return self:runExternalButtonCallback(dict_self, button)
-						end,
-					})
+				local plugin_button = plugin_buttons[action.id]
+				if plugin_button then
+					local button = self:newButton(action)
+					button.label = button.label and (self:getActionCustomLabel(action.id) or plugin_button.label)
+					button.disabled = plugin_button.is_disabled
+					button.callback = function()
+						return self:runExternalButtonCallback(dict_self, plugin_button)
+					end
+					table.insert(action_specs, button)
 				end
 			else
-				local spec = self:getActionIconSpec(action.id)
-				spec.disabled = action.id == ACTION_HIGHLIGHT and nothing_selected
-				table.insert(action_specs, {
-					spec = spec,
-					-- Told to onActionButton below so it can hold off closing
-					-- this card until NetworkMgr:runWhenOnline confirms the
-					-- lookup can actually happen (see runAction).
-					needs_network = (action.id == ACTION_WIKIPEDIA or action.id == ACTION_TRANSLATE) or nil,
-					callback = function()
-						return self:runAction(action.id, dict_self, search_text, top, result)
-					end,
-				})
+				local button = self:newButton(action)
+				button.disabled = action.id == ACTION_HIGHLIGHT and nothing_selected
+				-- Told to onActionButton below so it can hold off closing
+				-- this card until NetworkMgr:runWhenOnline confirms the
+				-- lookup can actually happen (see runAction).
+				button.needs_network = action.id == ACTION_WIKIPEDIA or action.id == ACTION_TRANSLATE
+				button.callback = function()
+					return self:runAction(action.id, dict_self, search_text, top, result)
+				end
+				table.insert(action_specs, button)
 			end
 		end
 
@@ -5005,8 +4897,9 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			open_callback = function()
 				return openFullPopup(current_index)
 			end,
-			prev_callback = function()
-				return showResult(current_index - 1)
+			start_at = start_at,
+			prev_callback = function(previous_starts_at)
+				return showResult(current_index - 1, previous_starts_at)
 			end,
 			next_callback = function()
 				return showResult(current_index + 1)
@@ -5160,7 +5053,7 @@ function FloatingDictionary:showReviewPopup(word, results)
 	end
 	self.close_review_popup = closeAllReviewPopups
 
-	local function showReviewResult(index)
+	local function showReviewResult(index, start_at)
 		current_index = normalizeResultIndex(index, preview_count)
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
@@ -5174,28 +5067,13 @@ function FloatingDictionary:showReviewPopup(word, results)
 		-- action, the review card's footer simply doesn't offer them.
 		local action_specs = {}
 		for _, action in ipairs(self:getVisibleActions()) do
-			if action.kind == "nav_prev" then
-				local spec = self:getActionIconSpec(action.id)
-				spec.disabled = preview_count <= 1
-				table.insert(action_specs, {
-					spec = spec,
-					callback = function()
-						if preview_count > 1 then
-							return showReviewResult(current_index - 1)
-						end
-					end,
-				})
-			elseif action.kind == "nav_next" then
-				local spec = self:getActionIconSpec(action.id)
-				spec.disabled = preview_count <= 1
-				table.insert(action_specs, {
-					spec = spec,
-					callback = function()
-						if preview_count > 1 then
-							return showReviewResult(current_index + 1)
-						end
-					end,
-				})
+			if action.kind == "nav_prev" or action.kind == "nav_next" then
+				local button = self:newButton(action)
+				button.disabled = preview_count <= 1
+				button.callback = function()
+					return showReviewResult(current_index + (action.kind == "nav_next" and 1 or -1))
+				end
+				table.insert(action_specs, button)
 			end
 		end
 
@@ -5208,8 +5086,9 @@ function FloatingDictionary:showReviewPopup(word, results)
 			hold_outside_callback = function(ges)
 				return self:restartSelection(ges)
 			end,
-			prev_callback = function()
-				return showReviewResult(current_index - 1)
+			start_at = start_at,
+			prev_callback = function(previous_starts_at)
+				return showReviewResult(current_index - 1, previous_starts_at)
 			end,
 			next_callback = function()
 				return showReviewResult(current_index + 1)
