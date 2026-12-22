@@ -86,7 +86,7 @@ def run(job, args):
     prepare(source, home, args)
     width, height = size.split("x")
     env = dict(os.environ, KO_HOME=home, HOME=out, LC_ALL="C.UTF-8", FD_OUT=out, FD_SCENARIO=os.path.abspath(path),
-               FD_VARIANT=variant,
+               FD_VARIANT=variant, FD_RIG=HERE,
                SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_AUDIO_DRIVER="dummy",
                EMULATE_READER_W=width, EMULATE_READER_H=height, EMULATE_READER_DPI=DPI.get(size, "300"),
                # A test must never reach the network.
@@ -113,7 +113,9 @@ def run(job, args):
         with open(out + "/report.txt", encoding="utf8", errors="replace") as f:
             report = f.read()
     with open(out + "/log.txt", encoding="utf8", errors="replace") as f:
-        problems += ["KOReader log: " + line[:300] for line in f.read().splitlines() if LOG_ERRORS.search(line)]
+        expected = re.compile(header(source, "expect", "(?!)"))  # log lines that belong to the scenario
+        problems += ["KOReader log: " + line[:300] for line in f.read().splitlines()
+                     if LOG_ERRORS.search(line) and not expected.search(line)]
     if report.count("DONE ") != int(header(source, "runs", "1")):
         problems.append("the scenario did not reach its end")
     return name, not problems and "FAIL" not in report, time.time() - started, report, problems

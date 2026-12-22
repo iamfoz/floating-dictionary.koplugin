@@ -601,6 +601,11 @@ function t:row_texts(menu)
     return texts
 end
 
+-- Loads a file of helpers from the folder of the test rig.
+function t:load(name)
+    return dofile(os.getenv("FD_RIG") .. "/" .. name .. ".lua")
+end
+
 function t:get(key)
     return G_reader_settings:readSetting(key)
 end

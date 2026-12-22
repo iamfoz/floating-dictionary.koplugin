@@ -52,9 +52,6 @@ msgstr "Aparência"
 msgid "Available buttons"
 msgstr "Botões disponíveis"
 
-msgid "Back"
-msgstr "Voltar"
-
 msgid "Border darkness for every dictionary popup, from 0 (white/invisible) to 1 (solid black)."
 msgstr "Intensidade da borda de cada popup do dicionário, de 0 (branco/invisível) a 1 (preto sólido)."
 
@@ -121,9 +118,6 @@ msgstr "Menu de contexto"
 msgid "Could not check for updates."
 msgstr "Não foi possível verificar atualizações."
 
-msgid "Could not check for updates: %1"
-msgstr "Não foi possível verificar atualizações: %1"
-
 msgid "Could not save word for review."
 msgstr "Não foi possível salvar a palavra para revisão."
 
@@ -181,12 +175,6 @@ msgstr "Sublinhado pontilhado"
 msgid "Double underline"
 msgstr "Sublinhado duplo"
 
-msgid "Download"
-msgstr "Baixar"
-
-msgid "Download and install now?"
-msgstr "Baixar e instalar agora?"
-
 msgid "Downloading Floating Dictionary %1…"
 msgstr "Baixando o Dicionário Flutuante %1…"
 
@@ -235,9 +223,6 @@ msgstr "Dicionário Flutuante"
 msgid "Floating Dictionary %1 is available (you have %2)."
 msgstr "O Dicionário Flutuante %1 está disponível (você tem %2)."
 
-msgid "Floating Dictionary %1 – Release notes"
-msgstr "Dicionário Flutuante %1 – Notas da versão"
-
 msgid "Floating Dictionary is up to date (%1)."
 msgstr "O Dicionário Flutuante está atualizado (%1)."
 
@@ -256,6 +241,15 @@ msgstr "Tamanho da fonte do texto (palavra/definição) em cada popup do dicion�
 msgid "Fulltext search"
 msgstr "Pesquisa no texto completo"
 
+msgid "GitHub answered with error %1. Please try again later."
+msgstr "O GitHub respondeu com o erro %1. Tente novamente mais tarde."
+
+msgid "GitHub could not be reached (%1). Please check the connection and try again."
+msgstr "Não foi possível acessar o GitHub (%1). Verifique a conexão e tente novamente."
+
+msgid "GitHub has received too many requests from this network. Please try again in an hour."
+msgstr "O GitHub recebeu solicitações demais desta rede. Tente novamente daqui a uma hora."
+
 msgid "Grid"
 msgstr "Grade"
 
@@ -271,6 +265,9 @@ msgstr "Estilos de destaque"
 msgid "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
 msgstr "Intensidade com que este estilo é desenhado, de 0.1 (muito claro) a 1 (sólido)."
 
+msgid "Installing…"
+msgstr "Instalando…"
+
 msgid "Kindle"
 msgstr "Kindle"
 
@@ -282,9 +279,6 @@ msgstr "Idioma"
 
 msgid "Language: %1"
 msgstr "Idioma: %1"
-
-msgid "Later"
-msgstr "Mais tarde"
 
 msgid "Line thickness in pixels (%1-%2)."
 msgstr "Espessura da linha em pixels (%1-%2)."
@@ -346,9 +340,6 @@ msgstr "Sem definição."
 msgid "No dictionaries found. Install or enable a dictionary first."
 msgstr "Nenhum dicionário encontrado. Instale ou ative um dicionário primeiro."
 
-msgid "No installable package found in this release."
-msgstr "Nenhum pacote instalável foi encontrado nesta versão."
-
 msgid "No other dictionary plugins detected."
 msgstr "Nenhum outro plugin de dicionário detectado."
 
@@ -363,6 +354,9 @@ msgstr "Nada selecionado para consultar."
 
 msgid "No text to translate."
 msgstr "Sem texto para traduzir."
+
+msgid "No version has been published yet."
+msgstr "Nenhuma versão foi publicada ainda."
 
 msgid "No words in this view"
 msgstr "Sem palavras nesta visualização"
@@ -390,9 +384,6 @@ msgstr "Apenas palavras aleatórias"
 
 msgid "Only saved words"
 msgstr "Apenas palavras salvas"
-
-msgid "Open in browser"
-msgstr "Abrir no navegador"
 
 msgid "Other plugins"
 msgstr "Outros plugins"
@@ -462,9 +453,6 @@ msgstr "Remover do menu pequeno"
 
 msgid "Reset to default"
 msgstr "Restaurar padrão"
-
-msgid "Restart now"
-msgstr "Reiniciar agora"
 
 msgid "Save"
 msgstr "Salvar"
@@ -556,6 +544,30 @@ msgstr "Texto mostrado neste botão no popup. Deixe em branco para usar o ícone
 msgid "Text shown on this button. Leave blank to use the plugin's own name."
 msgstr "Texto mostrado neste botão. Deixe em branco para usar o nome do próprio plugin."
 
+msgid "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."
+msgstr "A resposta não veio do GitHub. Se esta rede Wi-Fi tiver uma página de login, faça login primeiro."
+
+msgid "The download address is not secure (https)."
+msgstr "O endereço de download não é seguro (https)."
+
+msgid "The download is damaged. Please try again."
+msgstr "O download está corrompido. Tente novamente."
+
+msgid "The files of this release are those of version %1."
+msgstr "Os arquivos desta publicação são os da versão %1."
+
+msgid "The folder of the plugin cannot be written to."
+msgstr "Não é possível gravar na pasta do plugin."
+
+msgid "The folder of the plugin is a link or a Git checkout. Please update it by hand."
+msgstr "A pasta do plugin é um link ou uma cópia de trabalho do Git. Atualize-a manualmente."
+
+msgid "The new version could not be written (%1)."
+msgstr "Não foi possível gravar a nova versão (%1)."
+
+msgid "The update was not installed. Floating Dictionary %1 is still in place."
+msgstr "A atualização não foi instalada. Você continua com o Dicionário Flutuante %1."
+
 msgid "Thick underline"
 msgstr "Sublinhado grosso"
 
@@ -564,6 +576,12 @@ msgstr "Espessura: %1 px"
 
 msgid "This Book (%1)"
 msgstr "Este livro (%1)"
+
+msgid "This release does not contain a working Floating Dictionary."
+msgstr "Esta publicação não contém um Dicionário Flutuante funcional."
+
+msgid "This version of KOReader cannot unpack updates. Please update KOReader, or install the new version by hand."
+msgstr "Esta versão do KOReader não consegue descompactar atualizações. Atualize o KOReader ou instale a nova versão manualmente."
 
 msgid "Translate"
 msgstr "Traduzir"
@@ -580,14 +598,8 @@ msgstr "Atualização cancelada."
 msgid "Update check cancelled."
 msgstr "Verificação de atualizações cancelada."
 
-msgid "Update download failed: %1"
-msgstr "Falha ao baixar a atualização: %1"
-
-msgid "Update failed: the download address is not a secure (https) URL."
-msgstr "Falha na atualização: o endereço de download não é uma URL segura (https)."
-
-msgid "Update install failed: %1"
-msgstr "Falha ao instalar a atualização: %1"
+msgid "Update now"
+msgstr "Atualizar agora"
 
 msgid "Updates are checked at: %1"
 msgstr "As atualizações são verificadas em: %1"
@@ -604,8 +616,8 @@ msgstr "Versão %1"
 msgid "Version %1 build %2"
 msgstr "Versão %1 build %2"
 
-msgid "View full release notes"
-msgstr "Ver notas completas da versão"
+msgid "Version %1 is installed and starts with KOReader's next restart."
+msgstr "A versão %1 está instalada e será usada quando você reiniciar o KOReader."
 
 msgid "Vocabulary Builder only"
 msgstr "Somente Vocabulary Builder"
@@ -615,9 +627,6 @@ msgstr "Preenchimento ondulado"
 
 msgid "Wavy underline"
 msgstr "Sublinhado ondulado"
-
-msgid "What's new:"
-msgstr "Novidades:"
 
 msgid "Wiki"
 msgstr "Wiki"

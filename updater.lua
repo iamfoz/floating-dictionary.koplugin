@@ -1,914 +1,541 @@
--- updater.lua — Floating Dictionary OTA Updater
--- Checks GitHub Releases for a newer version, informs the user,
--- and downloads + installs it in place.
+--[[--
+updater.lua -- "Check for updates", and the version shown in "About".
 
-local UIManager   = require("ui/uimanager")
+Asks GitHub for the newest release, shows its notes, and installs it if the reader
+wants it. Nothing that can go wrong on an e-reader (the Wi-Fi drops, the disk is
+full, the release is damaged) may cost the reader the installed plugin: a new
+version is unpacked and checked beside it, and takes its place only as a whole.
+--]]--
+
+local ConfirmBox = require("ui/widget/confirmbox")
+local DataStorage = require("datastorage")
 local InfoMessage = require("ui/widget/infomessage")
-local logger      = require("logger")
-local L10n        = require("l10n")
-local _           = L10n.gettext
-local T           = require("ffi/util").template
+local NetworkMgr = require("ui/network/manager")
+local TextViewer = require("ui/widget/textviewer")
+local Trapper = require("ui/trapper")
+local UIManager = require("ui/uimanager")
+local ffiUtil = require("ffi/util")
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+local _ = require("l10n").gettext
+local T = ffiUtil.template
 
--- ---------------------------------------------------------------------------
--- Configuration
--- ---------------------------------------------------------------------------
-local GITHUB_OWNER = "iamfoz"
-local GITHUB_REPO  = "floating-dictionary.koplugin"
-local ASSET_NAME   = "floatingdictionary.koplugin.zip"
+local REPOSITORY = "iamfoz/floating-dictionary.koplugin"
+-- Attached to each release; tools/build_release.sh makes it. A release without it
+-- still works: GitHub packs the files of every release itself.
+local PACKAGE = "floatingdictionary.koplugin.zip"
+-- Readers put their own button icons in here.
+local ICON_FOLDER = "floatingdictionary-images"
 
--- Cache validity time in seconds. 0 = disable cache.
-local CACHE_TTL    = 3600  -- 1 hour
+local plugin_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$")
 
--- ---------------------------------------------------------------------------
--- Internals
--- ---------------------------------------------------------------------------
+local Updater = {}
 
-local M = {}
+-- Versions ---------------------------------------------------------------------
 
--- Plugin directory (resolved from this file's path)
-local _plugin_dir = (debug.getinfo(1, "S").source or ""):match("^@(.+)/[^/]+$")
-    or "/mnt/us/extensions/floatingdictionary.koplugin"
-
-local function _apiUrl(use_beta)
-    if use_beta then
-        return string.format(
-            "https://api.github.com/repos/%s/%s/releases",
-            GITHUB_OWNER, GITHUB_REPO
-        )
-    end
-    return string.format(
-        "https://api.github.com/repos/%s/%s/releases/latest",
-        GITHUB_OWNER, GITHUB_REPO
-    )
+local function readTable(path)
+	local ok, content = pcall(dofile, path)
+	return ok and type(content) == "table" and content or {}
 end
 
-local function _cacheFile(use_beta)
-    local suffix = use_beta and "_beta" or ""
-    local ok, DS = pcall(require, "datastorage")
-    if ok and DS then
-        return DS:getSettingsDir() .. "/floatingdictionary_update_cache" .. suffix .. ".json"
-    end
-    return "/tmp/floatingdictionary_update_cache" .. suffix .. ".json"
+-- Read once: after an update, the files are newer than what is running.
+local running_version = tostring(readTable(plugin_dir .. "/_meta.lua").version or "0")
+local running_build = tostring(readTable(plugin_dir .. "/_build.lua").commit):match("^%x+$")
+-- Installed, but not running until KOReader restarts.
+local installed_version
+
+-- "6.4.0-beta.1" becomes { 6, 4, 0 } and "beta.1".
+local function splitVersion(version)
+	version = version:gsub("^[vV]", ""):gsub("%+.*$", "")
+	local core, pre_release = version:match("^([^-]*)%-(.*)$")
+	local numbers = {}
+	for number in (core or version):gmatch("%d+") do
+		table.insert(numbers, tonumber(number))
+	end
+	return numbers, pre_release
 end
 
--- ---------------------------------------------------------------------------
--- Cache
--- ---------------------------------------------------------------------------
-
-local function _loadCache(use_beta)
-    if CACHE_TTL <= 0 then return nil end
-    local path = _cacheFile(use_beta)
-    local fh = io.open(path, "r")
-    if not fh then return nil end
-    local raw = fh:read("*a")
-    fh:close()
-    local ok_j, json = pcall(require, "json")
-    if not ok_j then return nil end
-    local ok_d, data = pcall(json.decode, raw)
-    if not ok_d or type(data) ~= "table" then return nil end
-    if (os.time() - (data.timestamp or 0)) > CACHE_TTL then return nil end
-    -- A cached release without a download URL was saved by an older version
-    -- of this updater (which only accepted one exact asset name). Ignore it
-    -- so the fixed logic re-reads the release instead of reusing that miss.
-    if type(data.payload) ~= "table" or not data.payload.download_url then
-        return nil
-    end
-    return data.payload
+-- "beta.2" comes before "beta.10", and numbers come before words.
+local function isEarlierPreRelease(a, b)
+	local parts_a, parts_b = {}, {}
+	for part in a:lower():gmatch("[^.-]+") do
+		table.insert(parts_a, tonumber(part) or part)
+	end
+	for part in b:lower():gmatch("[^.-]+") do
+		table.insert(parts_b, tonumber(part) or part)
+	end
+	for i = 1, math.max(#parts_a, #parts_b) do
+		local x, y = parts_a[i], parts_b[i]
+		if x == nil or y == nil then
+			return x == nil
+		elseif x ~= y then
+			if type(x) == type(y) then
+				return x < y
+			end
+			return type(x) == "number"
+		end
+	end
+	return false
 end
 
-local function _saveCache(payload, use_beta)
-    if CACHE_TTL <= 0 then return end
-    local ok_j, json = pcall(require, "json")
-    if not ok_j then return end
-    local ok_e, encoded = pcall(json.encode, { timestamp = os.time(), payload = payload })
-    if not ok_e then return end
-    local fh = io.open(_cacheFile(use_beta), "w")
-    if fh then
-        fh:write(encoded)
-        fh:close()
-    end
+local function isOlder(a, b)
+	local numbers_a, pre_a = splitVersion(a)
+	local numbers_b, pre_b = splitVersion(b)
+	for i = 1, math.max(#numbers_a, #numbers_b) do
+		local x, y = numbers_a[i] or 0, numbers_b[i] or 0
+		if x ~= y then
+			return x < y
+		end
+	end
+	if pre_a and pre_b then
+		return isEarlierPreRelease(pre_a, pre_b)
+	end
+	-- 6.4.0-beta.1 comes before 6.4.0.
+	return pre_a ~= nil and pre_b == nil
 end
 
-local function _clearCache(use_beta)
-    pcall(os.remove, _cacheFile(use_beta))
+--- For "About".
+-- @return the version running now, the build it was made from (nil if unknown), the
+--   address of the repository, and the version that KOReader starts next time (nil
+--   if it is the same)
+function Updater.getVersionInfo()
+	return running_version, running_build, "https://github.com/" .. REPOSITORY, installed_version
 end
 
--- ---------------------------------------------------------------------------
--- Helpers
--- ---------------------------------------------------------------------------
+-- Messages ---------------------------------------------------------------------
 
-local function _currentVersion()
-    local meta_path = _plugin_dir .. "/_meta.lua"
-    local ok, meta = pcall(dofile, meta_path)
-    if ok and type(meta) == "table" and meta.version then
-        return meta.version
-    end
-    return "0.0.0"
+local function tell(...)
+	UIManager:show(InfoMessage:new{ text = table.concat({ ... }, "\n\n") })
 end
 
--- Splits "6.3.0-beta.1" into core numbers {6,3,0} and a pre-release tag
--- ("beta.1"). A leading "v" is ignored; build metadata (+...) is dropped.
-local function _splitVersion(v)
-    v = tostring(v or ""):gsub("^[vV]", ""):gsub("%+.*$", "")
-    local core, pre = v:match("^([^%-]*)%-(.*)$")
-    core = core or v
-    local nums = {}
-    for n in core:gmatch("(%d+)") do
-        nums[#nums + 1] = tonumber(n)
-    end
-    return nums, pre
+local function tellCheckFailed(reason)
+	logger.warn("FloatingDictionary: no check for updates:", reason)
+	tell(_("Could not check for updates."), reason)
 end
 
--- Compares dot-separated pre-release identifiers (numbers numerically, other
--- text alphabetically; numbers sort before text), semver style.
-local function _prereleaseLessThan(pa, pb)
-    local function ids(p)
-        local t = {}
-        for id in p:gmatch("[^%.%-]+") do
-            t[#t + 1] = id
-        end
-        return t
-    end
-    local ia, ib = ids(pa), ids(pb)
-    for i = 1, math.max(#ia, #ib) do
-        local x, y = ia[i], ib[i]
-        if x == nil then return true end
-        if y == nil then return false end
-        local nx, ny = tonumber(x), tonumber(y)
-        if nx and ny then
-            if nx ~= ny then return nx < ny end
-        elseif nx then
-            return true
-        elseif ny then
-            return false
-        elseif x ~= y then
-            return x:lower() < y:lower()
-        end
-    end
-    return false
+local function tellNotInstalled(reason)
+	logger.warn("FloatingDictionary: no update:", reason)
+	tell(T(_("The update was not installed. Floating Dictionary %1 is still in place."), running_version), reason)
 end
 
--- True when version a is older than version b. A pre-release (beta, rc, ...)
--- sorts before the release with the same numeric core.
-local function _versionLessThan(a, b)
-    local na, pa = _splitVersion(a)
-    local nb, pb = _splitVersion(b)
-    for i = 1, math.max(#na, #nb) do
-        local va = na[i] or 0
-        local vb = nb[i] or 0
-        if va < vb then return true end
-        if va > vb then return false end
-    end
-    if pa and not pb then return true end
-    if pb and not pa then return false end
-    if pa and pb then return _prereleaseLessThan(pa, pb) end
-    return false
+local function askForRestart()
+	-- KOReader saves the open book first, and leaves out the button on devices that
+	-- cannot restart by themselves.
+	UIManager:askForRestart(T(_("Floating Dictionary updated to %1.\nRestart KOReader to finish."), installed_version))
 end
 
-local function _toast(msg, timeout)
-    local w = InfoMessage:new{ text = msg, timeout = timeout or 4 }
-    UIManager:show(w)
-    return w
+-- Running ----------------------------------------------------------------------
+
+local is_busy = false
+
+-- Runs task, which may wait for the network while KOReader keeps reacting.
+local function run(task, tellFailed)
+	if is_busy then
+		return
+	end
+	is_busy = true
+	Trapper:wrap(function()
+		local ok, err = xpcall(task, debug.traceback)
+		is_busy = false
+		if not ok then
+			logger.err("FloatingDictionary: updater:", err)
+			tellFailed(tostring(err):match("^[^\n]*"))
+		end
+	end)
 end
 
-local function _closeWidget(w)
-    if w then UIManager:close(w) end
+-- Runs task in a process of its own, below a message that can be tapped away to
+-- cancel it. Returns whether it was completed, and up to two results.
+local function runBelowMessage(text, task)
+	local message = InfoMessage:new{ text = text }
+	UIManager:show(message)
+	UIManager:forceRePaint()
+	local completed, first, second = Trapper:dismissableRunInSubprocess(task, message)
+	message.dismiss_callback = nil
+	UIManager:close(message)
+	return completed, first, second
 end
 
--- ---------------------------------------------------------------------------
--- HTTP with socketutil
--- ---------------------------------------------------------------------------
+-- Network ----------------------------------------------------------------------
 
-local function _httpGet(url)
-    local ok_su, socketutil = pcall(require, "socketutil")
-    local http   = require("socket/http")
-    local ltn12  = require("ltn12")
-    local socket = require("socket")
-
-    if ok_su then
-        socketutil:set_timeout(
-            socketutil.LARGE_BLOCK_TIMEOUT,
-            socketutil.LARGE_TOTAL_TIMEOUT
-        )
-    end
-
-    local chunks = {}
-    local code, headers, status = socket.skip(1, http.request({
-        url      = url,
-        method   = "GET",
-        headers  = {
-            ["User-Agent"] = "KOReader-FloatingDictionary-Updater/1.0",
-            ["Accept"]     = "application/vnd.github.v3+json",
-        },
-        sink     = ltn12.sink.table(chunks),
-        redirect = true,
-    }))
-
-    if ok_su then socketutil:reset_timeout() end
-
-    if ok_su and (
-        code == socketutil.TIMEOUT_CODE or
-        code == socketutil.SSL_HANDSHAKE_CODE or
-        code == socketutil.SINK_TIMEOUT_CODE
-    ) then
-        return nil, "timeout (" .. tostring(code) .. ")"
-    end
-
-    if headers == nil then
-        return nil, "network error (" .. tostring(code or status) .. ")"
-    end
-
-    if code == 200 then
-        return table.concat(chunks)
-    end
-    return nil, string.format("HTTP %s", tostring(code))
+-- Returns the HTTP status, or a word like "timeout".
+local function fetch(url, sink)
+	local http = require("socket.http")
+	local socket = require("socket")
+	local code = socket.skip(1, http.request{
+		url = url,
+		-- KOReader's own would also name the device.
+		headers = { ["User-Agent"] = "KOReader-FloatingDictionary-Updater" },
+		sink = sink,
+	})
+	require("socketutil"):reset_timeout()
+	return code
 end
 
-local function _httpGetToFile(url, dest_path)
-    local ok_su, socketutil = pcall(require, "socketutil")
-    local http   = require("socket/http")
-    local ltn12  = require("ltn12")
-    local socket = require("socket")
-
-    local fh, err_open = io.open(dest_path, "wb")
-    if not fh then
-        return nil, "Could not create file: " .. tostring(err_open)
-    end
-
-    if ok_su then
-        socketutil:set_timeout(
-            socketutil.FILE_BLOCK_TIMEOUT,
-            socketutil.FILE_TOTAL_TIMEOUT
-        )
-    end
-
-    local code, headers, status = socket.skip(1, http.request({
-        url      = url,
-        method   = "GET",
-        headers  = { ["User-Agent"] = "KOReader-FloatingDictionary-Updater/1.0" },
-        sink     = ltn12.sink.file(fh),
-        redirect = true,
-    }))
-
-    if ok_su then socketutil:reset_timeout() end
-
-    if ok_su and (
-        code == socketutil.TIMEOUT_CODE or
-        code == socketutil.SSL_HANDSHAKE_CODE or
-        code == socketutil.SINK_TIMEOUT_CODE
-    ) then
-        pcall(os.remove, dest_path)
-        return nil, "timeout (" .. tostring(code) .. ")"
-    end
-
-    if headers == nil then
-        pcall(os.remove, dest_path)
-        return nil, "network error (" .. tostring(code or status) .. ")"
-    end
-
-    if code == 200 then return true end
-    pcall(os.remove, dest_path)
-    return nil, string.format("HTTP %s", tostring(code))
+local function fetchText(url)
+	local socketutil = require("socketutil")
+	socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
+	local chunks = {}
+	local code = fetch(url, (socketutil.table_sink(chunks)))
+	return code, table.concat(chunks)
 end
 
--- ---------------------------------------------------------------------------
--- JSON parsing
--- ---------------------------------------------------------------------------
-
-local function _cleanReleaseNotes(raw_notes)
-    if not raw_notes or raw_notes == "" then return nil end
-    local notes = raw_notes
-    notes = notes:gsub("%[([^%]]+)%]%([^%)]+%)", "%1")
-    notes = notes:gsub("#+%s*", "")
-    notes = notes:gsub("%*%*(.-)%*%*", "%1")
-    notes = notes:gsub("%*(.-)%*", "%1")
-    notes = notes:gsub("`(.-)`", "%1")
-    notes = notes:gsub("\r\n", "\n"):gsub("\r", "\n")
-    notes = notes:gsub("\n%s*\n%s*\n+", "\n\n")
-    notes = notes:match("^%s*(.-)%s*$")
-    if not notes or notes == "" then return nil end
-    if #notes > 4000 then
-        notes = notes:sub(1, 3997) .. "..."
-    end
-    return notes
+local function fetchFile(url, path)
+	local file, err = io.open(path, "wb")
+	if not file then
+		return err
+	end
+	local socketutil = require("socketutil")
+	socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT, socketutil.FILE_TOTAL_TIMEOUT)
+	return fetch(url, socketutil.file_sink(file))
 end
 
-local function _parseRelease(body, use_beta)
-    local ok_j, json = pcall(require, "json")
-
-    if not ok_j then
-        logger.warn("floatingdictionary updater: json module not available, using fallback regex")
-        local function jsonStr(key)
-            return body:match('"' .. key .. '"%s*:%s*"([^"]*)"')
-        end
-        local tag = jsonStr("tag_name")
-        if not tag then return nil, "could not parse tag_name" end
-        local download_url = body:match(
-            '"browser_download_url"%s*:%s*"([^"]*'
-            .. ASSET_NAME:gsub("%.", "%%.") .. '[^"]*)"'
-        ) or body:match('"zipball_url"%s*:%s*"([^"]*)"')
-        local notes = body:match('"body"%s*:%s*"(.-)"[,}]')
-        if notes then
-            notes = notes:gsub("\\n", "\n"):gsub("\\r", ""):gsub('\\"', '"'):gsub("\\\\", "\\")
-            notes = _cleanReleaseNotes(notes)
-        end
-        return {
-            version      = tag:match("v?(.*)"),
-            download_url = download_url,
-            notes        = notes,
-        }
-    end
-
-    local ok_d, data = pcall(json.decode, body)
-    if not ok_d or type(data) ~= "table" then
-        return nil, "JSON parse error: " .. tostring(data)
-    end
-
-    if data.message and not data.tag_name and not (use_beta and data[1]) then
-        return nil, "GitHub API error: " .. tostring(data.message)
-    end
-
-    local release_data = data
-    if use_beta then
-        if type(data) == "table" and data[1] then
-            release_data = data[1]
-        elseif type(data) == "table" and #data == 0 then
-            return nil, "No releases found in repository"
-        else
-            return nil, "Unexpected API response format (expected array)"
-        end
-    end
-
-    local tag = release_data.tag_name
-    if not tag then return nil, "tag_name missing from API response" end
-
-    -- Where to download from, in order of preference:
-    --   1. the asset named exactly ASSET_NAME,
-    --   2. any other .zip attached to the release,
-    --   3. GitHub's auto-generated source zip (zipball_url), which EVERY
-    --      release has, so a release published without attaching a zip
-    --      still installs instead of "No installable package found".
-    local download_url = nil
-    for _, asset in ipairs(release_data.assets or {}) do
-        if type(asset.name) == "string" and asset.name == ASSET_NAME then
-            download_url = asset.browser_download_url
-            break
-        end
-    end
-    if not download_url then
-        for _, asset in ipairs(release_data.assets or {}) do
-            if type(asset.name) == "string" and asset.name:lower():match("%.zip$") then
-                download_url = asset.browser_download_url
-                break
-            end
-        end
-    end
-    if not download_url then
-        download_url = release_data.zipball_url
-    end
-
-    local notes = _cleanReleaseNotes(release_data.body)
-
-    return {
-        version      = tag:match("v?(.*)"),
-        download_url = download_url,
-        notes        = notes,
-        html_url     = release_data.html_url,
-    }
+local function explainCode(code)
+	if code == 403 or code == 429 then
+		return _("GitHub has received too many requests from this network. Please try again in an hour.")
+	elseif type(code) == "number" then
+		return T(_("GitHub answered with error %1. Please try again later."), code)
+	end
+	return T(_("GitHub could not be reached (%1). Please check the connection and try again."), code or "?")
 end
 
--- ---------------------------------------------------------------------------
--- Unzip
--- ---------------------------------------------------------------------------
+-- Releases ---------------------------------------------------------------------
 
--- Extracts `zip_path` INTO the plugin folder `dest_dir`.
---
--- Uses KOReader's own ffi/archiver (libarchive) instead of the external
--- `unzip` binary, which many e-readers don't ship.
---
--- Works with both zip layouts:
---   * wrapped in one top-level folder (GitHub's zipball, or a zip that
---     contains floatingdictionary.koplugin/...): that folder is stripped;
---   * flat (main.lua at the zip root): extracted as is.
--- Before writing anything it checks the package really contains main.lua,
--- so a wrong zip fails cleanly instead of leaving a half-broken plugin.
-local function _unpack(zip_path, dest_dir)
-    local ok_req, Archiver = pcall(require, "ffi/archiver")
-    if not (ok_req and Archiver and Archiver.Reader) then
-        return nil, "archive extractor unavailable"
-    end
-
-    local function openArchive()
-        local arc = Archiver.Reader:new()
-        if not arc:open(zip_path) then
-            local e = arc.err
-            arc:close()
-            return nil, e or "could not open archive"
-        end
-        return arc
-    end
-
-    -- True when any path component is ".." (a bare substring test would also
-    -- reject legitimate names such as "foo..lua").
-    local function isUnsafePath(path)
-        return ("/" .. path .. "/"):find("/%.%./") ~= nil or path:sub(1, 1) == "/"
-    end
-
-    -- Pass 1: detect the wrapper folder and validate.
-    local arc, open_err = openArchive()
-    if not arc then return nil, open_err end
-    local root, single_root = nil, true
-    local has_main_wrapped, has_main_flat = false, false
-    for entry in arc:iterate() do
-        local p = entry.path
-        if p and p ~= "" then
-            if isUnsafePath(p) then
-                arc:close()
-                return nil, "unsafe path in archive: " .. p
-            end
-            local first, rest = p:match("^([^/]+)/(.*)$")
-            if first then
-                if root == nil then
-                    root = first
-                elseif root ~= first then
-                    single_root = false
-                end
-                if rest == "main.lua" then has_main_wrapped = true end
-            else
-                single_root = false
-                if p == "main.lua" then has_main_flat = true end
-            end
-        end
-    end
-    arc:close()
-
-    local strip = single_root and root ~= nil
-    if not ((strip and has_main_wrapped) or (not strip and has_main_flat)) then
-        return nil, "package does not contain main.lua"
-    end
-
-    -- Pass 2: extract.
-    arc, open_err = openArchive()
-    if not arc then return nil, open_err end
-    local extract_err
-    for entry in arc:iterate() do
-        local p = entry.path
-        if p and p ~= "" then
-            local rel = p
-            if strip then rel = p:match("^[^/]+/(.+)$") end
-            -- Skip directory entries (libarchive creates parent dirs when
-            -- writing files) and refuse paths that try to climb out.
-            if rel and rel ~= "" and rel:sub(-1) ~= "/" then
-                if isUnsafePath(rel) then
-                    extract_err = "unsafe path in archive: " .. rel
-                    break
-                end
-                if not arc:extractToPath(p, dest_dir .. "/" .. rel) then
-                    extract_err = arc.err or "extract failed"
-                    break
-                end
-            end
-        end
-    end
-    arc:close()
-    if extract_err then return nil, extract_err end
-    return true
+-- Release notes are written in Markdown.
+local function toPlainText(markdown)
+	local text = "\n" .. markdown:gsub("\r\n?", "\n") .. "\n"
+	text = text:gsub("<!%-%-.-%-%->", "")
+	text = text:gsub("!?%[([^%]\n]+)%]%([^)\n]+%)", "%1")
+	text = text:gsub("\n[ \t]*#+[ \t]+", "\n")
+	text = text:gsub("\n([ \t]*)[*+-][ \t]+", "\n%1• ")
+	text = text:gsub("%*%*([^*\n]+)%*%*", "%1"):gsub("`([^`\n]+)`", "%1")
+	text = text:gsub("\n[ \t]*\n%s*\n", "\n\n")
+	return text:match("^%s*(.-)%s*$")
 end
 
--- ---------------------------------------------------------------------------
--- Download & Install
--- ---------------------------------------------------------------------------
-
-local function _tmpZipPath()
-    local ok, DS = pcall(require, "datastorage")
-    if ok and DS then
-        return DS:getSettingsDir() .. "/floatingdictionary_update.zip"
-    end
-    local probe = "/tmp/.floatingdictionary_probe"
-    local fh = io.open(probe, "w")
-    if fh then fh:close(); os.remove(probe); return "/tmp/floatingdictionary_update.zip" end
-    return _plugin_dir .. "/floatingdictionary_update.zip"
+-- Reads GitHub's description of a release. Returns nil if it is something else,
+-- like the login page of a hotel.
+local function readRelease(body)
+	local JSON = require("json")
+	local ok, data = pcall(JSON.decode, body, JSON.decode.simple)
+	if not ok or type(data) ~= "table" or type(data.tag_name) ~= "string" then
+		return nil
+	end
+	local package
+	for _i, asset in ipairs(type(data.assets) == "table" and data.assets or {}) do
+		local name = tostring(asset.name)
+		if name == PACKAGE then
+			package = asset
+			break
+		elseif name:lower():match("%.zip$") then
+			package = package or asset
+		end
+	end
+	package = package or { browser_download_url = data.zipball_url }
+	return {
+		version = data.tag_name:gsub("^[vV]", ""),
+		notes = type(data.body) == "string" and toPlainText(data.body) or "",
+		url = tostring(package.browser_download_url),
+		size = tonumber(package.size),
+		sha256 = tostring(package.digest):match("^sha256:(%x+)$"),
+	}
 end
 
-local function _applyUpdate(download_url, new_version)
-    -- Never fetch code over plain HTTP (or any non-HTTPS scheme).
-    if type(download_url) ~= "string" or not download_url:lower():match("^https://") then
-        _toast(_("Update failed: the download address is not a secure (https) URL."))
-        return
-    end
-    local tmp_zip    = _tmpZipPath()
+-- Installing -------------------------------------------------------------------
 
-    local progress_msg = _toast(
-        T(_("Downloading Floating Dictionary %1…"), new_version), 120
-    )
-
-    local ok_tr, Trapper = pcall(require, "ui/trapper")
-
-    local function doDownloadAndInstall()
-        -- 1. Download the update zip
-        local dl_ok, dl_err = _httpGetToFile(download_url, tmp_zip)
-        if not dl_ok then
-            return { success = false, stage = "download", err = dl_err }
-        end
-
-        -- 2. Extract over the existing plugin folder.
-        -- NOTE: all of this plugin's settings live in G_reader_settings
-        -- (not in a file inside the plugin folder), so there is nothing to
-        -- back up/restore across the overwrite.
-        local uz_ok, uz_err = _unpack(tmp_zip, _plugin_dir)
-        os.remove(tmp_zip)
-        if not uz_ok then
-            return { success = false, stage = "unzip", err = uz_err }
-        end
-
-        return { success = true }
-    end
-
-    local function handleInstallResult(result)
-        _closeWidget(progress_msg)
-        if not result or not result.success then
-            local stage = result and result.stage or "unknown"
-            local err   = result and result.err   or "unknown error"
-            logger.err("floatingdictionary updater: failed at", stage, "-", err)
-            if stage == "download" then
-                _toast(T(_("Update download failed: %1"), tostring(err)))
-            else
-                _toast(T(_("Update install failed: %1"), tostring(err)))
-            end
-            return
-        end
-        _clearCache(true)
-        _clearCache(false)
-        local ButtonDialog = require("ui/widget/buttondialog")
-        local success_dlg
-        success_dlg = ButtonDialog:new{
-            title = T(_("Floating Dictionary updated to %1.\nRestart KOReader to finish."), new_version),
-            buttons = {{
-                {
-                    text = _("Later"),
-                    callback = function()
-                        UIManager:close(success_dlg)
-                    end,
-                },
-                {
-                    text = _("Restart now"),
-                    is_enter_default = true,
-                    callback = function()
-                        UIManager:close(success_dlg)
-                        UIManager:restartKOReader()
-                    end,
-                },
-            }},
-        }
-        UIManager:show(success_dlg)
-    end
-
-    if ok_tr and Trapper and Trapper.dismissableRunInSubprocess then
-        local completed, result = Trapper:dismissableRunInSubprocess(
-            doDownloadAndInstall,
-            progress_msg
-        )
-        if completed and result then
-            UIManager:scheduleIn(0.2, function() handleInstallResult(result) end)
-        elseif completed == false then
-            _closeWidget(progress_msg)
-            pcall(os.remove, tmp_zip)
-            _toast(_("Update cancelled."))
-        end
-    else
-        UIManager:scheduleIn(0.3, function()
-            handleInstallResult(doDownloadAndInstall())
-        end)
-    end
+-- Unlike KOReader's purgeDir(), this never deletes what a link leads to.
+local function remove(path)
+	if lfs.symlinkattributes(path, "mode") == "directory" then
+		for name in lfs.dir(path) do
+			if name ~= "." and name ~= ".." then
+				remove(path .. "/" .. name)
+			end
+		end
+	end
+	os.remove(path)
 end
 
--- ---------------------------------------------------------------------------
--- Release notes formatting / dialogs
--- ---------------------------------------------------------------------------
-
-local function _formatInlineNotes(notes, screen_h)
-    if not notes or notes == "" then
-        return nil, false
-    end
-
-    local cleaned = notes:gsub("^[Ww]hat'?s%s+[Nn]ew[:%s]*\n*", "")
-    cleaned = cleaned:match("^%s*(.-)%s*$") or cleaned
-    if cleaned == "" then
-        return nil, false
-    end
-
-    local max_lines
-    local max_chars
-    if screen_h < 700 then
-        max_lines = 3
-        max_chars = 140
-    elseif screen_h < 900 then
-        max_lines = 5
-        max_chars = 220
-    else
-        max_lines = 7
-        max_chars = 320
-    end
-
-    local raw_lines = {}
-    for line in (cleaned .. "\n"):gmatch("([^\n]*)\n") do
-        if #raw_lines > 0 or line:match("%S") then
-            table.insert(raw_lines, line)
-        end
-    end
-    while #raw_lines > 0 and raw_lines[#raw_lines]:match("^%s*$") do
-        table.remove(raw_lines)
-    end
-
-    local result_lines = {}
-    local total_chars = 0
-    local is_truncated = false
-
-    for _, line in ipairs(raw_lines) do
-        if #result_lines >= max_lines then
-            is_truncated = true
-            break
-        end
-        if total_chars + #line > max_chars then
-            if #result_lines == 0 then
-                local sub = line:sub(1, max_chars)
-                local last_space = sub:match("^.*()%s")
-                if last_space and last_space > 20 then
-                    sub = sub:sub(1, last_space - 1)
-                end
-                table.insert(result_lines, sub .. "...")
-            end
-            is_truncated = true
-            break
-        end
-        table.insert(result_lines, line)
-        total_chars = total_chars + #line + 1
-    end
-
-    if #raw_lines > #result_lines then
-        is_truncated = true
-    end
-
-    local preview = table.concat(result_lines, "\n"):match("^%s*(.-)%s*$")
-    if is_truncated and preview then
-        if not preview:match("%.%.%.$") then
-            preview = preview .. "\n..."
-        end
-    end
-
-    return preview, is_truncated
+local function readFile(path)
+	local file = io.open(path, "rb")
+	local content = file and file:read("*a")
+	if file then
+		file:close()
+	end
+	return content or ""
 end
 
-local function _showFullNotesViewer(title_str, full_notes, download_url, latest_version, parent_dialog)
-    local TextViewer = require("ui/widget/textviewer")
-    local viewer
-    local viewer_buttons = {{
-        {
-            text = _("Back"),
-            callback = function()
-                UIManager:close(viewer)
-            end,
-        },
-    }}
-    if download_url then
-        table.insert(viewer_buttons[1], {
-            text = _("Download"),
-            is_enter_default = true,
-            callback = function()
-                UIManager:close(viewer)
-                if parent_dialog then
-                    UIManager:close(parent_dialog)
-                end
-                _applyUpdate(download_url, latest_version)
-            end,
-        })
-    end
-    viewer = TextViewer:new{
-        title = title_str,
-        text = full_notes,
-        buttons_table = viewer_buttons,
-    }
-    UIManager:show(viewer)
+-- Is this the whole zip file? One that breaks off would be unpacked as far as it
+-- goes, without any complaint.
+local function isComplete(path, release)
+	local content = readFile(path)
+	if release.size and #content ~= release.size then
+		return false
+	end
+	-- The end of the table of contents, after which only a comment may follow.
+	if not content:sub(-65557):find("PK\5\6", 1, true) then
+		return false
+	end
+	return not release.sha256 or require("ffi/sha2").sha256(content) == release.sha256:lower()
 end
 
-local function _showUpdateDialog(release, current)
-    local latest       = release.version
-    local download_url = release.download_url
-    local notes        = release.notes
+-- Unpacks the plugin from the zip file into an empty folder. Returns the paths of
+-- its files, or nil and what is wrong.
+local function unpackPlugin(zip_path, folder)
+	local damaged = _("The download is damaged. Please try again.")
+	local no_plugin = _("This release does not contain a working Floating Dictionary.")
+	local archive = require("ffi/archiver").Reader:new()
+	if not archive:open(zip_path) then
+		return nil, damaged
+	end
 
-    if not _versionLessThan(current, latest) then
-        logger.info("floatingdictionary updater: up to date (" .. current .. ")")
-        _toast(T(_("Floating Dictionary is up to date (%1)."), current))
-        return
-    end
+	-- The plugin is where its main.lua is, whatever the folder is called.
+	local root
+	local entries = {}
+	for entry in archive:iterate() do
+		local path = entry.path
+		if path:sub(1, 1) == "/" or ("/" .. path .. "/"):find("/../", 1, true) then
+			archive:close()
+			return nil, no_plugin
+		end
+		-- Zip files made on a Mac also hold notes of the Finder.
+		if not path:find("^__MACOSX/") and not path:find("%.DS_Store$") then
+			table.insert(entries, { path = path, mode = entry.mode, size = tonumber(entry.size) })
+			local main_folder = path == "main.lua" and "" or path:match("^(.*/)main%.lua$")
+			if main_folder and (not root or #main_folder < #root) then
+				root = main_folder
+			end
+		end
+	end
+	if archive.err or not root then
+		local reason = archive.err and damaged or no_plugin
+		archive:close()
+		return nil, reason
+	end
 
-    logger.info("floatingdictionary updater: new version available:", latest)
+	local files, reason = {}, nil
+	for _i, entry in ipairs(entries) do
+		if entry.path:sub(1, #root) == root and entry.mode ~= "directory" then
+			local path = folder .. "/" .. entry.path:sub(#root + 1)
+			if entry.mode ~= "file" then -- a link could lead anywhere
+				reason = no_plugin
+				break
+			end
+			if not archive:extractToPath(entry.path, path) or lfs.attributes(path, "size") ~= entry.size then
+				reason = T(_("The new version could not be written (%1)."), archive.err or path)
+				break
+			end
+			table.insert(files, path)
+		end
+	end
+	archive:close()
+	if reason then
+		return nil, reason
+	end
 
-    local ok_dev, Device = pcall(require, "device")
-    local Screen = ok_dev and Device and Device.screen
-    local screen_h = (Screen and Screen.getHeight and Screen:getHeight()) or 800
-
-    local header = T(_("Floating Dictionary %1 is available (you have %2)."), latest, current)
-    local footer = "\n\n" .. _("Download and install now?")
-
-    local inline_notes, has_more_notes = _formatInlineNotes(notes, screen_h)
-    local notes_block = inline_notes
-        and ("\n\n" .. _("What's new:") .. "\n" .. inline_notes)
-        or  ""
-
-    local notes_viewer_title = T(_("Floating Dictionary %1 – Release notes"), latest)
-
-    local ButtonDialog = require("ui/widget/buttondialog")
-    if not download_url then
-        local no_asset_dlg
-        local no_asset_buttons = {}
-        if has_more_notes and notes then
-            table.insert(no_asset_buttons, {
-                {
-                    text = _("View full release notes"),
-                    callback = function()
-                        _showFullNotesViewer(notes_viewer_title, notes, nil, latest, no_asset_dlg)
-                    end,
-                },
-            })
-        end
-        table.insert(no_asset_buttons, {
-            {
-                text = _("Cancel"),
-                callback = function()
-                    UIManager:close(no_asset_dlg)
-                end,
-            },
-            {
-                text = _("Open in browser"),
-                is_enter_default = true,
-                callback = function()
-                    UIManager:close(no_asset_dlg)
-                    if ok_dev and Device and Device.canOpenLink and Device:canOpenLink() then
-                        Device:openLink(release.html_url or string.format(
-                            "https://github.com/%s/%s/releases/latest",
-                            GITHUB_OWNER, GITHUB_REPO
-                        ))
-                    end
-                end,
-            },
-        })
-
-        local dlg_props = {
-            title = header .. notes_block .. "\n\n" .. _("No installable package found in this release."),
-            buttons = no_asset_buttons,
-        }
-        if screen_h < 700 then
-            local ok_f, Font = pcall(require, "ui/font")
-            if ok_f and Font then
-                dlg_props.info_face = Font:getFace("x_smallinfofont")
-            end
-        end
-        no_asset_dlg = ButtonDialog:new(dlg_props)
-        UIManager:show(no_asset_dlg)
-        return
-    end
-
-    local update_dlg
-    local update_buttons = {}
-    if has_more_notes and notes then
-        table.insert(update_buttons, {
-            {
-                text = _("View full release notes"),
-                callback = function()
-                    _showFullNotesViewer(notes_viewer_title, notes, download_url, latest, update_dlg)
-                end,
-            },
-        })
-    end
-    table.insert(update_buttons, {
-        {
-            text = _("Cancel"),
-            callback = function()
-                UIManager:close(update_dlg)
-            end,
-        },
-        {
-            text = _("Download"),
-            is_enter_default = true,
-            callback = function()
-                UIManager:close(update_dlg)
-                _applyUpdate(download_url, latest)
-            end,
-        },
-    })
-
-    local dlg_props = {
-        title = header .. notes_block .. footer,
-        buttons = update_buttons,
-    }
-    if screen_h < 700 then
-        local ok_f, Font = pcall(require, "ui/font")
-        if ok_f and Font then
-            dlg_props.info_face = Font:getFace("x_smallinfofont")
-        end
-    end
-    update_dlg = ButtonDialog:new(dlg_props)
-    UIManager:show(update_dlg)
+	for _i, path in ipairs(files) do
+		if path:find("%.lua$") and not loadfile(path) then
+			return nil, no_plugin
+		end
+	end
+	if not readFile(folder .. "/main.lua"):find("name%s*=%s*[\"']floatingdictionary[\"']") then
+		return nil, no_plugin
+	end
+	return files
 end
 
--- ---------------------------------------------------------------------------
--- Fetch / public API
--- ---------------------------------------------------------------------------
+-- Replaces the installed plugin by the one in the zip file. Returns its version, or
+-- nil and what went wrong: then the installed plugin is as it was.
+local function install(zip_path, work_folder)
+	local new, old = work_folder .. "/new", work_folder .. "/old"
+	if not lfs.mkdir(new) then
+		return nil, _("The folder of the plugin cannot be written to.")
+	end
+	local files, reason = unpackPlugin(zip_path, new)
+	if not files then
+		return nil, reason
+	end
+	local version = tostring(readTable(new .. "/_meta.lua").version)
+	if not isOlder(running_version, version) then
+		return nil, T(_("The files of this release are those of version %1."), version)
+	end
 
-local function _doFetch(use_beta)
-    local cached = _loadCache(use_beta)
-    if cached then
-        logger.info("floatingdictionary updater: using cache (" .. (use_beta and "beta" or "stable") .. ")")
-        return cached
-    end
-    local body, err = _httpGet(_apiUrl(use_beta))
-    if not body then return { error = err } end
-    local release, parse_err = _parseRelease(body, use_beta)
-    if not release then return { error = "parse error: " .. tostring(parse_err) } end
-    _saveCache(release, use_beta)
-    return release
+	-- The icons stay as they are: any of them can be the reader's own, also one that
+	-- has the name of ours.
+	local icons, new_icons = plugin_dir .. "/" .. ICON_FOLDER, new .. "/" .. ICON_FOLDER
+	if lfs.attributes(icons, "mode") == "directory" then
+		lfs.mkdir(new_icons)
+		for name in lfs.dir(icons) do
+			local from, to = icons .. "/" .. name, new_icons .. "/" .. name
+			if lfs.attributes(from, "mode") == "file" then
+				local err = ffiUtil.copyFile(from, to)
+				if err or lfs.attributes(to, "size") ~= lfs.attributes(from, "size") then
+					return nil, T(_("The new version could not be written (%1)."), err or to)
+				end
+				table.insert(files, to)
+			end
+		end
+	end
+
+	-- If the battery dies right afterwards, no file may turn out empty.
+	for _i, path in ipairs(files) do
+		local file = io.open(path, "rb")
+		ffiUtil.fsyncOpenedFile(file)
+		file:close()
+	end
+
+	local ok, err = os.rename(plugin_dir, old)
+	if ok then
+		ok, err = os.rename(new, plugin_dir)
+		if not ok then
+			os.rename(old, plugin_dir)
+		end
+	end
+	if not ok then
+		return nil, err
+	end
+	ffiUtil.fsyncDirectory(plugin_dir .. "/..")
+	return version
 end
 
-function M._doCheckForUpdates(current, use_beta)
-    local checking_msg = _toast(_("Checking for updates…"), 15)
-    local ok_tr, Trapper = pcall(require, "ui/trapper")
-
-    local function handleCheckResult(release)
-        _closeWidget(checking_msg)
-        if not release then
-            _toast(_("Could not check for updates."))
-            return
-        end
-        if release.error then
-            logger.err("floatingdictionary updater: check error:", release.error)
-            _toast(T(_("Could not check for updates: %1"), tostring(release.error)))
-            return
-        end
-        _showUpdateDialog(release, current)
-    end
-
-    if ok_tr and Trapper and Trapper.dismissableRunInSubprocess then
-        local completed, result = Trapper:dismissableRunInSubprocess(
-            function() return _doFetch(use_beta) end,
-            checking_msg
-        )
-        if completed and result then
-            UIManager:scheduleIn(0.2, function() handleCheckResult(result) end)
-        elseif completed == false then
-            _closeWidget(checking_msg)
-            _toast(_("Update check cancelled."))
-        end
-    else
-        UIManager:scheduleIn(0.3, function()
-            handleCheckResult(_doFetch(use_beta))
-        end)
-    end
+-- What stands in the way of any update, to be told before the download.
+local function getObstacle()
+	if not pcall(require, "ffi/archiver") then -- v2025.04 and older
+		return _("This version of KOReader cannot unpack updates. Please update KOReader, or install the new version by hand.")
+	end
+	if lfs.symlinkattributes(plugin_dir, "mode") == "link" or lfs.attributes(plugin_dir .. "/.git") then
+		return _("The folder of the plugin is a link or a Git checkout. Please update it by hand.")
+	end
 end
 
---- Shows "checking…" feedback and an update dialog if one is available.
--- Call this from a menu item (e.g. "Check for updates").
--- @param use_beta if true, checks the newest release/pre-release instead
---   of only the latest stable release.
-function M.checkForUpdates(use_beta)
-    local current = _currentVersion()
-    local ok_nm, NetworkMgr = pcall(require, "ui/network/manager")
-    if ok_nm and NetworkMgr and NetworkMgr.runWhenOnline then
-        NetworkMgr:runWhenOnline(function()
-            M._doCheckForUpdates(current, use_beta)
-        end)
-        return
-    end
-    M._doCheckForUpdates(current, use_beta)
+-- Downloads the release and installs it.
+local function update(release)
+	local obstacle = getObstacle()
+	if obstacle then
+		return tellNotInstalled(obstacle)
+	end
+	if not release.url:match("^https://") then
+		return tellNotInstalled(_("The download address is not secure (https)."))
+	end
+	-- Beside the plugin, so that renaming is all it takes in the end. KOReader does
+	-- not look for plugins in a folder with this ending.
+	local work_folder = plugin_dir .. ".update"
+	remove(work_folder) -- left behind if KOReader was stopped during an update
+	if not lfs.mkdir(work_folder) then
+		return tellNotInstalled(_("The folder of the plugin cannot be written to."))
+	end
+
+	local zip_path = work_folder .. "/" .. PACKAGE
+	local completed, code = runBelowMessage(T(_("Downloading Floating Dictionary %1…"), release.version), function()
+		return fetchFile(release.url, zip_path)
+	end)
+	if not completed then
+		remove(work_folder)
+		return tell(_("Update cancelled."))
+	end
+
+	local ok, version, reason
+	if code ~= 200 then
+		reason = explainCode(code)
+	elseif not isComplete(zip_path, release) then
+		reason = _("The download is damaged. Please try again.")
+	else
+		-- Not in a process of its own: this may not be stopped half-way.
+		local message = InfoMessage:new{ text = _("Installing…"), dismissable = false }
+		UIManager:show(message)
+		UIManager:forceRePaint()
+		ok, version, reason = pcall(install, zip_path, work_folder)
+		if not ok then
+			version, reason = nil, version
+		end
+		UIManager:close(message)
+	end
+	remove(work_folder)
+	if not version then
+		return tellNotInstalled(tostring(reason))
+	end
+	logger.info("FloatingDictionary: updated from", running_version, "to", version)
+	installed_version = version
+	askForRestart()
 end
 
---- Silent check: only pops a dialog if a newer version is actually found,
--- no "checking..." toast. Safe to call on plugin init/on-document-open.
-function M.checkSilentForUpdates(use_beta)
-    local current = _currentVersion()
-    local release = _doFetch(use_beta)
+-- Checking ---------------------------------------------------------------------
 
-    if release and not release.error then
-        if _versionLessThan(current, release.version) then
-            _showUpdateDialog(release, current)
-        end
-    end
+local function offer(release)
+	local title = T(_("Floating Dictionary %1 is available (you have %2)."), release.version, running_version)
+	local function updateNow()
+		run(function()
+			update(release)
+		end, tellNotInstalled)
+	end
+	if release.notes == "" then
+		UIManager:show(ConfirmBox:new{
+			text = title,
+			ok_text = _("Update now"),
+			ok_callback = updateNow,
+		})
+		return
+	end
+	local viewer
+	viewer = TextViewer:new{
+		title = title,
+		title_multilines = true,
+		text = release.notes,
+		buttons_table = {
+			{
+				{
+					text = _("Cancel"),
+					callback = function()
+						UIManager:close(viewer)
+					end,
+				},
+				{
+					text = _("Update now"),
+					is_enter_default = true,
+					callback = function()
+						UIManager:close(viewer)
+						updateNow()
+					end,
+				},
+			},
+		},
+	}
+	UIManager:show(viewer)
 end
 
---- Current plugin version (from _meta.lua) and git short hash of the build
--- (from _build.lua; nil when not stamped), plus the repository the updater
--- checks for releases. Used by the About dialog.
-function M.getVersionInfo()
-    local build
-    local ok, b = pcall(dofile, _plugin_dir .. "/_build.lua")
-    if ok and type(b) == "table" and type(b.commit) == "string" and b.commit:match("^%x+$") then
-        build = b.commit
-    end
-    return _currentVersion(), build, string.format("https://github.com/%s/%s", GITHUB_OWNER, GITHUB_REPO)
+local function check()
+	local url = "https://api.github.com/repos/" .. REPOSITORY .. "/releases/latest"
+	local completed, code, body = runBelowMessage(_("Checking for updates…"), function()
+		return fetchText(url)
+	end)
+	if not completed then
+		return tell(_("Update check cancelled."))
+	elseif code == 404 then
+		return tell(_("No version has been published yet."))
+	elseif code ~= 200 then
+		return tellCheckFailed(explainCode(code))
+	end
+	local release = readRelease(body)
+	if not release then
+		return tellCheckFailed(_("The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."))
+	elseif isOlder(running_version, release.version) then
+		offer(release)
+	else
+		tell(T(_("Floating Dictionary is up to date (%1)."), running_version))
+	end
 end
 
-M._cleanReleaseNotes = _cleanReleaseNotes
-M._formatInlineNotes = _formatInlineNotes
-M._showUpdateDialog = _showUpdateDialog
+--- For the menu.
+function Updater.checkForUpdates()
+	if installed_version then
+		return askForRestart()
+	end
+	-- What version 6.3.1 and older left in the settings folder.
+	for _i, name in ipairs{ "update_cache.json", "update_cache_beta.json", "update.zip" } do
+		os.remove(DataStorage:getSettingsDir() .. "/floatingdictionary_" .. name)
+	end
+	NetworkMgr:runWhenOnline(function()
+		run(check, tellCheckFailed)
+	end)
+end
 
-return M
+return Updater

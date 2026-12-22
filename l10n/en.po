@@ -52,9 +52,6 @@ msgstr "Appearance"
 msgid "Available buttons"
 msgstr "Available buttons"
 
-msgid "Back"
-msgstr "Back"
-
 msgid "Border darkness for every dictionary popup, from 0 (white/invisible) to 1 (solid black)."
 msgstr "Border darkness for every dictionary popup, from 0 (white/invisible) to 1 (solid black)."
 
@@ -121,9 +118,6 @@ msgstr "Context menu"
 msgid "Could not check for updates."
 msgstr "Could not check for updates."
 
-msgid "Could not check for updates: %1"
-msgstr "Could not check for updates: %1"
-
 msgid "Could not save word for review."
 msgstr "Could not save word for review."
 
@@ -181,12 +175,6 @@ msgstr "Dotted underline"
 msgid "Double underline"
 msgstr "Double underline"
 
-msgid "Download"
-msgstr "Download"
-
-msgid "Download and install now?"
-msgstr "Download and install now?"
-
 msgid "Downloading Floating Dictionary %1…"
 msgstr "Downloading Floating Dictionary %1…"
 
@@ -235,9 +223,6 @@ msgstr "Floating Dictionary"
 msgid "Floating Dictionary %1 is available (you have %2)."
 msgstr "Floating Dictionary %1 is available (you have %2)."
 
-msgid "Floating Dictionary %1 – Release notes"
-msgstr "Floating Dictionary %1 – Release notes"
-
 msgid "Floating Dictionary is up to date (%1)."
 msgstr "Floating Dictionary is up to date (%1)."
 
@@ -256,6 +241,15 @@ msgstr "Font size for the word/definition text in every dictionary popup."
 msgid "Fulltext search"
 msgstr "Fulltext search"
 
+msgid "GitHub answered with error %1. Please try again later."
+msgstr "GitHub answered with error %1. Please try again later."
+
+msgid "GitHub could not be reached (%1). Please check the connection and try again."
+msgstr "GitHub could not be reached (%1). Please check the connection and try again."
+
+msgid "GitHub has received too many requests from this network. Please try again in an hour."
+msgstr "GitHub has received too many requests from this network. Please try again in an hour."
+
 msgid "Grid"
 msgstr "Grid"
 
@@ -271,6 +265,9 @@ msgstr "Highlight styles"
 msgid "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
 msgstr "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
 
+msgid "Installing…"
+msgstr "Installing…"
+
 msgid "Kindle"
 msgstr "Kindle"
 
@@ -282,9 +279,6 @@ msgstr "Language"
 
 msgid "Language: %1"
 msgstr "Language: %1"
-
-msgid "Later"
-msgstr "Later"
 
 msgid "Line thickness in pixels (%1-%2)."
 msgstr "Line thickness in pixels (%1-%2)."
@@ -346,9 +340,6 @@ msgstr "No definition."
 msgid "No dictionaries found. Install or enable a dictionary first."
 msgstr "No dictionaries found. Install or enable a dictionary first."
 
-msgid "No installable package found in this release."
-msgstr "No installable package found in this release."
-
 msgid "No other dictionary plugins detected."
 msgstr "No other dictionary plugins detected."
 
@@ -363,6 +354,9 @@ msgstr "No selection to look up."
 
 msgid "No text to translate."
 msgstr "No text to translate."
+
+msgid "No version has been published yet."
+msgstr "No version has been published yet."
 
 msgid "No words in this view"
 msgstr "No words in this view"
@@ -390,9 +384,6 @@ msgstr "Only random words"
 
 msgid "Only saved words"
 msgstr "Only saved words"
-
-msgid "Open in browser"
-msgstr "Open in browser"
 
 msgid "Other plugins"
 msgstr "Other plugins"
@@ -462,9 +453,6 @@ msgstr "Remove from small menu"
 
 msgid "Reset to default"
 msgstr "Reset to default"
-
-msgid "Restart now"
-msgstr "Restart now"
 
 msgid "Save"
 msgstr "Save"
@@ -556,6 +544,30 @@ msgstr "Text shown on this button in the popup. Leave blank to use the default s
 msgid "Text shown on this button. Leave blank to use the plugin's own name."
 msgstr "Text shown on this button. Leave blank to use the plugin's own name."
 
+msgid "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."
+msgstr "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."
+
+msgid "The download address is not secure (https)."
+msgstr "The download address is not secure (https)."
+
+msgid "The download is damaged. Please try again."
+msgstr "The download is damaged. Please try again."
+
+msgid "The files of this release are those of version %1."
+msgstr "The files of this release are those of version %1."
+
+msgid "The folder of the plugin cannot be written to."
+msgstr "The folder of the plugin cannot be written to."
+
+msgid "The folder of the plugin is a link or a Git checkout. Please update it by hand."
+msgstr "The folder of the plugin is a link or a Git checkout. Please update it by hand."
+
+msgid "The new version could not be written (%1)."
+msgstr "The new version could not be written (%1)."
+
+msgid "The update was not installed. Floating Dictionary %1 is still in place."
+msgstr "The update was not installed. Floating Dictionary %1 is still in place."
+
 msgid "Thick underline"
 msgstr "Thick underline"
 
@@ -564,6 +576,12 @@ msgstr "Thickness: %1 px"
 
 msgid "This Book (%1)"
 msgstr "This Book (%1)"
+
+msgid "This release does not contain a working Floating Dictionary."
+msgstr "This release does not contain a working Floating Dictionary."
+
+msgid "This version of KOReader cannot unpack updates. Please update KOReader, or install the new version by hand."
+msgstr "This version of KOReader cannot unpack updates. Please update KOReader, or install the new version by hand."
 
 msgid "Translate"
 msgstr "Translate"
@@ -580,14 +598,8 @@ msgstr "Update cancelled."
 msgid "Update check cancelled."
 msgstr "Update check cancelled."
 
-msgid "Update download failed: %1"
-msgstr "Update download failed: %1"
-
-msgid "Update failed: the download address is not a secure (https) URL."
-msgstr "Update failed: the download address is not a secure (https) URL."
-
-msgid "Update install failed: %1"
-msgstr "Update install failed: %1"
+msgid "Update now"
+msgstr "Update now"
 
 msgid "Updates are checked at: %1"
 msgstr "Updates are checked at: %1"
@@ -604,8 +616,8 @@ msgstr "Version %1"
 msgid "Version %1 build %2"
 msgstr "Version %1 build %2"
 
-msgid "View full release notes"
-msgstr "View full release notes"
+msgid "Version %1 is installed and starts with KOReader's next restart."
+msgstr "Version %1 is installed and starts with KOReader's next restart."
 
 msgid "Vocabulary Builder only"
 msgstr "Vocabulary Builder only"
@@ -615,9 +627,6 @@ msgstr "Wavy fill"
 
 msgid "Wavy underline"
 msgstr "Wavy underline"
-
-msgid "What's new:"
-msgstr "What's new:"
 
 msgid "Wiki"
 msgstr "Wiki"

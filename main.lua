@@ -312,7 +312,7 @@ do
 end
 
 local FloatingDictionary = WidgetContainer:extend({
-	name = "floatingdictionary",
+	name = "floatingdictionary", -- installed copies refuse an update without this line
 	-- Item 16: the plugin now also loads with no book open (e.g. from the
 	-- file browser), so it can offer a small "Word Review" / "Manage saved
 	-- words" menu there -- see addToMainMenu below, which shows a much
@@ -3404,7 +3404,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 					keep_menu_open = true,
 					separator = true,
 					callback = function()
-						Updater.checkForUpdates(false)
+						Updater.checkForUpdates()
 					end,
 				},
 				{
@@ -3444,7 +3444,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				keep_menu_open = true,
 				separator = true,
 				callback = function()
-					Updater.checkForUpdates(false)
+					Updater.checkForUpdates()
 				end,
 			},
 			{
@@ -3486,10 +3486,14 @@ end
 -- "About": the author's page, and above their words "Version Major.Minor.Bugfix build <git short hash>" (without the
 -- build when the plugin runs from a checkout, see _build.lua).
 function FloatingDictionary:showAbout()
-	local version, build, repo_url = Updater.getVersionInfo()
-	local version_line = build and T(_("Version %1 build %2"), version, build) or T(_("Version %1"), version)
+	local version, build, repo_url, next_version = Updater.getVersionInfo()
+	local lines = { build and T(_("Version %1 build %2"), version, build) or T(_("Version %1"), version) }
+	if next_version then
+		table.insert(lines, T(_("Version %1 is installed and starts with KOReader's next restart."), next_version))
+	end
+	table.insert(lines, T(_("Updates are checked at: %1"), repo_url))
 	-- Required here and not at the top: this file is close to LuaJIT's limit of 200 locals.
-	require("floatingdictionary_about").show(version_line .. "\n" .. T(_("Updates are checked at: %1"), repo_url))
+	require("floatingdictionary_about").show(table.concat(lines, "\n"))
 end
 
 -- Settings menu, reorganized into logical groups -------------------------
