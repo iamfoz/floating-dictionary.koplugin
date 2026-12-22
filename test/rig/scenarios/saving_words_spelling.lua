@@ -52,9 +52,16 @@ return function(t)
     end
 
     if t.variant == "phrases" then
+        t:set("default_highlight_action", nil) -- KOReader's own menu opens
         words.open_book({ "Tom told the boys that he couldn’t care less about them.", "He saw the river—which was high—again." })
-        save("that", "less")
-        save("saw", "was")
+        for _, ends in ipairs({ { "that", "less" }, { "saw", "was" } }) do
+            local first, last = t:word_box(ends[1]), t:word_box(ends[2])
+            t:hold_drag(first, { x = last.x + last.w - 3, y = last.y + last.h / 2 })
+            t:wait(0.5)
+            t:tap_text("^Save for review$")
+            t:wait(0.5)
+            t:close_windows()
+        end
         t:eq(saved(), "saw the river—which was | that he couldn’t care less", "as printed")
         return
     end

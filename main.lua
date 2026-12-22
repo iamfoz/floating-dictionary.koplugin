@@ -3,6 +3,7 @@ local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
+local Dispatcher = require("dispatcher")
 local FontList = require("fontlist")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
@@ -234,6 +235,8 @@ nameActions()
 
 -- The most that fit beside each other.
 local SMALL_MENU_MAX_BUTTONS = 5
+-- A selection that is longer is not something to learn by heart.
+local SAVED_PHRASE_MAX_CHARS = 100
 local SMALL_MENU_DEFAULT_BUTTONS = {
 	ACTION_HIGHLIGHT,
 	SMALL_MENU_ACTION_ADD_NOTE,
@@ -344,6 +347,7 @@ function FloatingDictionary:init()
 	if self.ui and self.ui.menu then
 		self.ui.menu:registerToMainMenu(self)
 	end
+	self:onDispatcherRegisterActions()
 
 	-- Everything below assumes a real reader session (self.ui.document,
 	-- self.ui.dictionary, self.ui.highlight, ...); none of that exists when
@@ -356,6 +360,7 @@ function FloatingDictionary:init()
 		self:patchFastDict()
 		HighlightStyles.attach(self.ui)
 		self:patchHoldRelease()
+		self:addToHighlightMenu()
 	else
 		-- The exporter may start after this plugin.
 		UIManager:nextTick(HighlightStyles.fillExporterSettings, self.ui)
@@ -479,6 +484,16 @@ function FloatingDictionary:scheduleWordReview(is_resume)
 end
 
 function FloatingDictionary:addToMainMenu(menu_items)
+	-- In the search menu, KOReader has its own tools for dictionaries, and in the settings the list is hard to find.
+	menu_items.floatingdictionary_words = {
+		text = _("Word Review"), -- for plugins that build menus of their own and only look at this
+		text_func = function() return _("Word Review") end,
+		sorting_hint = "search",
+		callback = function()
+			self:onShowFloatingDictionaryWords()
+		end,
+	}
+
 	if not (self.ui and self.ui.document) then
 		-- Docless (file browser) context: a much simpler menu than the full
 		-- reader one below, with the entries that need no book.
@@ -595,6 +610,67 @@ function FloatingDictionary:showAbout()
 	end
 	table.insert(lines, T(_("Updates are checked at: %1"), repo_url))
 	AboutPanel.show(table.concat(lines, "\n"))
+end
+
+-- Gestures and KOReader's own menu for several words -----------------------------
+
+-- Actions for gestures, quick menus and profiles. The settings of the readers have their ids.
+-- is_new_language: gives them their names once more, because KOReader keeps the first ones.
+function FloatingDictionary:onDispatcherRegisterActions(is_new_language)
+	for _i, action in ipairs({
+		{ "floatingdictionary_words", "ShowFloatingDictionaryWords", _("Floating Dictionary: saved words"), "general" },
+		{ "floatingdictionary_flashcards", "ShowFloatingDictionaryFlashcards", _("Floating Dictionary: flashcards"), "general" },
+		{ "floatingdictionary_toggle", "ToggleFloatingDictionary", _("Floating Dictionary: on/off"), "reader" },
+	}) do
+		local id, event, title, section = unpack(action)
+		if is_new_language then
+			Dispatcher:removeAction(id)
+		end
+		Dispatcher:registerAction(id, { category = "none", event = event, title = title, [section] = true })
+	end
+end
+
+function FloatingDictionary:onShowFloatingDictionaryWords()
+	WordReview:showManageWordsScreen(self)
+	return true
+end
+
+function FloatingDictionary:onShowFloatingDictionaryFlashcards()
+	WordReview:showFlashcards(self)
+	return true
+end
+
+function FloatingDictionary:onToggleFloatingDictionary()
+	self:setPreviewEnabled(not self:isPreviewEnabled())
+	return self:notify(self:isPreviewEnabled() and _("Floating Dictionary: on") or _("Floating Dictionary: off"))
+end
+
+-- KOReader's menu for several words gets a button that saves them for review. It is there as long as the card or the small
+-- menu has one: who has removed it from both does not want it here either.
+function FloatingDictionary:addToHighlightMenu()
+	local function isWanted()
+		return self:isPreviewEnabled() and self:isActionVisible(ACTION_VOCABULARY)
+			or self:isSmallMenuEnabled() and util.arrayContains(self:getSmallMenuButtonIds(), ACTION_VOCABULARY)
+	end
+	local function isShort(phrase)
+		return #phrase <= 4 * SAVED_PHRASE_MAX_CHARS -- bytes: a selection of many pages is not taken apart
+			and #TextUtil.chars(phrase) <= SAVED_PHRASE_MAX_CHARS
+	end
+	self.ui.highlight:addToHighlightDialog("12_floatingdictionary_save", function(highlight)
+		local selected = highlight.selected_text
+		local phrase = TextUtil.trimPunctuation((util.cleanupSelectedText(selected.text or ""):gsub("%s+", " ")))
+		return {
+			text = self:getSave(phrase) and _("Saved ✓") or _("Save for review"),
+			show_in_highlight_dialog_func = function()
+				return phrase ~= "" and isShort(phrase) and isWanted()
+			end,
+			callback = function()
+				self:toggleSaved(phrase, selected, true)
+				highlight:onClose()
+				highlight.selected_text = nil -- in the menu of a highlight, KOReader leaves it behind
+			end,
+		}
+	end)
 end
 
 -- Settings menu ---------------------------------------------------------------
@@ -980,6 +1056,7 @@ function FloatingDictionary:genLanguageMenu()
 				L10n.setLanguage(code)
 				nameActions()
 				HighlightStyles.refreshNames()
+				self:onDispatcherRegisterActions(true)
 				touchmenu_instance:closeMenu() -- it has texts in the old language
 			end,
 		}
@@ -2635,7 +2712,8 @@ function FloatingDictionary:getSave(word)
 end
 
 -- "Save" on the card and in the small menu. The button then says that the word is saved, and a second tap takes it back.
-function FloatingDictionary:toggleSaved(word, selected)
+-- is_button_gone: it is closed by the tap, so there is a message in any case.
+function FloatingDictionary:toggleSaved(word, selected, is_button_gone)
 	if word == "" then
 		return self:notify(_("Nothing to save."))
 	end
@@ -2648,8 +2726,8 @@ function FloatingDictionary:toggleSaved(word, selected)
 		self.saves[word], message = self:saveWord(word, selected)
 	end
 	self:updateSaveButtons()
-	if message then
-		self:notify(message)
+	if message or is_button_gone then
+		self:notify(message or save and _("No longer saved.") or _("Saved ✓"))
 	end
 	return true
 end

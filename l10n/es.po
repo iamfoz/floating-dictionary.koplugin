@@ -232,6 +232,21 @@ msgstr "Diccionario Flotante está actualizado (%1)."
 msgid "Floating Dictionary updated to %1.\nRestart KOReader to finish."
 msgstr "Diccionario Flotante se actualizó a %1.\nReinicia KOReader para terminar."
 
+msgid "Floating Dictionary: flashcards"
+msgstr "Diccionario Flotante: tarjetas"
+
+msgid "Floating Dictionary: off"
+msgstr "Diccionario Flotante: desactivado"
+
+msgid "Floating Dictionary: on"
+msgstr "Diccionario Flotante: activado"
+
+msgid "Floating Dictionary: on/off"
+msgstr "Diccionario Flotante: activar o desactivar"
+
+msgid "Floating Dictionary: saved words"
+msgstr "Diccionario Flotante: palabras guardadas"
+
 msgid "Fulltext search"
 msgstr "Buscar en el texto"
 
@@ -339,6 +354,9 @@ msgstr "Todavía no hay ningún diccionario instalado. KOReader puede descargar 
 
 msgid "No entry for “%1”. Similar word:"
 msgstr "No hay entrada para «%1». Palabra parecida:"
+
+msgid "No longer saved."
+msgstr "Ya no está guardada."
 
 msgid "No other dictionary plugins detected."
 msgstr "No se han detectado otros complementos de diccionario."

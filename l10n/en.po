@@ -232,6 +232,21 @@ msgstr "Floating Dictionary is up to date (%1)."
 msgid "Floating Dictionary updated to %1.\nRestart KOReader to finish."
 msgstr "Floating Dictionary updated to %1.\nRestart KOReader to finish."
 
+msgid "Floating Dictionary: flashcards"
+msgstr "Floating Dictionary: flashcards"
+
+msgid "Floating Dictionary: off"
+msgstr "Floating Dictionary: off"
+
+msgid "Floating Dictionary: on"
+msgstr "Floating Dictionary: on"
+
+msgid "Floating Dictionary: on/off"
+msgstr "Floating Dictionary: on/off"
+
+msgid "Floating Dictionary: saved words"
+msgstr "Floating Dictionary: saved words"
+
 msgid "Fulltext search"
 msgstr "Fulltext search"
 
@@ -339,6 +354,9 @@ msgstr "No dictionary is installed yet. KOReader can download free ones for many
 
 msgid "No entry for “%1”. Similar word:"
 msgstr "No entry for “%1”. Similar word:"
+
+msgid "No longer saved."
+msgstr "No longer saved."
 
 msgid "No other dictionary plugins detected."
 msgstr "No other dictionary plugins detected."
