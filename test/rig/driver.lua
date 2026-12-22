@@ -225,10 +225,21 @@ function t:small_menu()
     return self:plugin().action_menu_popup
 end
 
--- The words saved in the open book, by their key.
+-- The words saved for review in the open book, by key, as they are on the disk.
 function t:saved_words()
-    local file = require("docsettings"):getSidecarDir(self:ui().document.file) .. "/wordreview_history.lua"
-    return require("libs/libkoreader-lfs").attributes(file) and dofile(file).words or {}
+    local ui, lfs = self:ui(), require("libs/libkoreader-lfs")
+    local file = require("datastorage"):getSettingsDir() .. "/floatingdictionary_words.lua"
+    if lfs.attributes(file) then
+        for _, book in ipairs(dofile(file).books) do
+            if book.md5 == ui.doc_settings:readSetting("partial_md5_checksum") then
+                return book.words
+            end
+        end
+        return {}
+    end
+    -- versions up to 6.3
+    file = require("docsettings"):getSidecarDir(ui.document.file) .. "/wordreview_history.lua"
+    return lfs.attributes(file) and dofile(file).words or {}
 end
 
 function t:n_windows()

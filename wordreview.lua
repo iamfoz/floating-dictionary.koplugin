@@ -1,33 +1,14 @@
 --[[--
-WordReview: spaced-repetition-style "word of the day" companion for the
-Floating Dictionary plugin.
-
-Every time the user opens a book, WordReview shows one word from that book's
-own lookup history (favoring, but not restricting itself to, words looked up
-more often), using the exact same floating popup the plugin already uses for
-normal lookups. If the book has no lookup history yet (first ever open, or no
-searches performed so far), it falls back to a random entry from the user's
-installed dictionaries, so there is always something useful to see.
-
-Kept in its own module (separate from main.lua) so it can be reasoned about,
-tested, and extended independently -- e.g. a future spaced-repetition
-scheduler, streaks, or export can be layered on top of the same history file
-without touching the popup/rendering code in main.lua at all.
-
-Persistence: one plain Lua-table history file per book, stored inside that
-book's own .sdr sidecar directory (via DocSettings:getSidecarDir), exactly
-like every other piece of per-book KOReader state. Uses the same dump/loadfile
-approach as DocSettings itself, so no extra dependency is introduced.
+wordreview.lua -- the words saved for review: the card that shows one of them
+when a book is opened or the device wakes up, the list of all words, and the
+flashcards. The words themselves are kept by wordstore.lua.
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local ConfirmBox = require("ui/widget/confirmbox")
-local datetime = require("datetime")
 local Device = require("device")
-local DocSettings = require("docsettings")
-local dump = require("dump")
 local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
@@ -44,10 +25,10 @@ local Size = require("ui/size")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
-local util = require("util")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local T = require("ffi/util").template
+local WordStore = require("wordstore")
 local _ = require("l10n").gettext
 
 local Screen = Device.screen
@@ -471,8 +452,6 @@ function FullScreenPanel:onClose()
 	return true
 end
 
-WordReview.HISTORY_FILENAME = "wordreview_history.lua"
-
 -- Persisted, user-facing toggles: whether the review popup should be shown
 -- automatically when a book is opened, and/or whenever KOReader wakes up
 -- from suspend. Two fully independent settings -- either, both, or neither
@@ -691,258 +670,29 @@ function WordReview:genMenu(plugin)
 end
 
 -------------------------------------------------------------------------------
--- Per-book history storage
--------------------------------------------------------------------------------
-
--- Returns the .sdr sidecar directory for the currently open document, or nil
--- if there isn't one (e.g. no document, or a document without a real file
--- path, such as some synthetic/virtual documents).
-function WordReview:getSidecarDir(plugin)
-	local doc = plugin.ui and plugin.ui.document
-	local file = doc and doc.file
-	if not file or file == "" then
-		return nil
-	end
-
-	local ok, dir = pcall(function()
-		return DocSettings:getSidecarDir(file)
-	end)
-	if not ok or not dir or dir == "" then
-		return nil
-	end
-	return dir
-end
-
-function WordReview:getHistoryPath(plugin)
-	local sidecar_dir = self:getSidecarDir(plugin)
-	if not sidecar_dir then
-		return nil
-	end
-	return sidecar_dir .. "/" .. self.HISTORY_FILENAME
-end
-
--- An unreadable history file is moved aside (<path>.corrupt) instead of being
--- treated as empty and then overwritten by the next save, which would
--- silently destroy every word saved for the book.
-local function quarantineHistoryFile(path)
-	local backup = path .. ".corrupt"
-	os.remove(backup)
-	if os.rename(path, backup) then
-		logger.warn("WordReview: unreadable history kept as", backup)
-	end
-end
-
--- Loads { words = { [normalized_word] = { word = "...", count = n, last_ts = n } } }
--- from disk. Always returns a well-formed table, even if nothing has ever
--- been saved yet or the file is missing/corrupt (never errors out to callers).
-function WordReview:loadHistory(plugin)
-	local path = self:getHistoryPath(plugin)
-	if not path or lfs.attributes(path, "mode") ~= "file" then
-		return { words = {} }
-	end
-
-	local ok, chunk_or_err = pcall(loadfile, path)
-	if not ok or not chunk_or_err then
-		logger.warn("WordReview: failed to load history file:", path, chunk_or_err)
-		quarantineHistoryFile(path)
-		return { words = {} }
-	end
-
-	local ok2, data = pcall(chunk_or_err)
-	if not ok2 or type(data) ~= "table" then
-		logger.warn("WordReview: history file did not evaluate to a table:", path)
-		quarantineHistoryFile(path)
-		return { words = {} }
-	end
-
-	if type(data.words) ~= "table" then
-		data.words = {}
-	end
-
-	return data
-end
-
-function WordReview:saveHistory(plugin, history)
-	local sidecar_dir = self:getSidecarDir(plugin)
-	if not sidecar_dir then
-		return false
-	end
-
-	local ok_dir = pcall(function()
-		DocSettings:ensureSidecar(sidecar_dir)
-	end)
-	if not ok_dir then
-		-- Fall back to a manual mkdir if DocSettings:ensureSidecar isn't
-		-- available on this KOReader version for some reason.
-		if lfs.attributes(sidecar_dir, "mode") ~= "directory" then
-			pcall(lfs.mkdir, sidecar_dir)
-		end
-	end
-
-	local path = self:getHistoryPath(plugin)
-	if not path then
-		return false
-	end
-
-	local serialized, err = dump(history)
-	if not serialized then
-		logger.warn("WordReview: failed to serialize history:", err)
-		return false
-	end
-
-	local tmp_path = path .. ".tmp"
-	local f, open_err = io.open(tmp_path, "w")
-	if not f then
-		logger.warn("WordReview: failed to open history file for writing:", tmp_path, open_err)
-		return false
-	end
-	local wrote = f:write("return ", serialized)
-	local flushed = f:flush()
-	local closed = f:close()
-	if not (wrote and flushed and closed) then
-		-- Short write (disk full, I/O error): never replace a good history
-		-- file with a truncated one.
-		logger.warn("WordReview: failed to write history file:", tmp_path)
-		os.remove(tmp_path)
-		return false
-	end
-
-	-- Atomic-ish replace: write to a temp file first, then rename over the
-	-- real one, so a crash mid-write never leaves a half-written, unreadable
-	-- history file behind.
-	local ok_rename = os.rename(tmp_path, path)
-	if not ok_rename then
-		logger.warn("WordReview: failed to replace history file:", path)
-		os.remove(tmp_path)
-		return false
-	end
-
-	return true
-end
-
--- Normalizes a word for use as a history key: trimmed and lowercased, so
--- e.g. "Casa" and "casa" (or trailing punctuation from a fuzzy selection)
--- collapse into the same history entry instead of silently fragmenting the
--- count across near-duplicate keys.
-function WordReview:normalizeKey(word)
-	word = tostring(word or "")
-	if util and util.stripPunctuation then
-		local ok, stripped = pcall(util.stripPunctuation, word)
-		if ok and stripped then
-			word = stripped
-		end
-	end
-	word = word:match("^%s*(.-)%s*$") or word
-	return word:lower()
-end
-
--- Records (or updates) a single manually-saved word. Unlike the original
--- version of this feature, this is now called ONLY from the small selection
--- menu's dedicated "Save for review" button (see main.lua:
--- addSelectionToWordReview) -- never automatically on every dictionary
--- lookup. This is the single point of truth for the book's saved-word list,
--- so it always stays in sync with what the user actually chose to keep.
--- `context`, if given, is a short snippet of surrounding text captured at
--- save time (see main.lua:FloatingDictionary:getSelectionContext) -- purely
--- informational, shown by the "Manage saved words" screen so the user can
--- remember where/how they encountered the word. Optional and best-effort:
--- a nil/empty context here just means none was available for this save
--- (e.g. no live text selection behind it), never an error condition.
--- `context_word` is the word as it is written there ("rivers" for "river").
--- Returns whether the word was saved.
-function WordReview:recordLookup(plugin, word, context, context_word)
-	local key = self:normalizeKey(word)
-	if key == "" then
-		return false
-	end
-
-	if context == "" then
-		context = nil
-	end
-
-	local history = self:loadHistory(plugin)
-	local entry = history.words[key]
-	if entry then
-		entry.count = (entry.count or 1) + 1
-		entry.last_ts = os.time()
-		-- Keep the most recently-seen casing/spelling as the display form;
-		-- purely cosmetic, doesn't affect the key or the count.
-		entry.word = word
-		-- Refresh the context to the most recent occurrence when one was
-		-- captured this time; if this particular save didn't manage to
-		-- capture one (context == nil), keep whatever was already stored
-		-- rather than erasing it.
-		if context then
-			entry.context = context
-			entry.context_word = context_word
-		end
-	else
-		history.words[key] = {
-			word = word,
-			count = 1,
-			last_ts = os.time(),
-			context = context,
-			context_word = context_word,
-		}
-	end
-
-	return self:saveHistory(plugin, history)
-end
-
--------------------------------------------------------------------------------
 -- Word selection
 -------------------------------------------------------------------------------
 
--- Weighted-but-varied pick from the book's history: frequently-looked-up
--- words get a modestly higher chance of being chosen, without ever
--- guaranteeing they always win, so review stays a mix of old favorites and
--- rarer words instead of endlessly repeating the single most-searched word.
---
--- Approach: each entry's weight is 1 + log(count), rather than count itself.
--- A word queried 12 times against others queried once would be ~13x more
--- likely under a raw-count scheme (which the person explicitly said they
--- don't want); under 1 + ln(count) it's only about 1 + ln(12) ≈ 3.5x more
--- likely than a weight-1 word -- noticeably favored, but far from dominant,
--- and the gap shrinks further (proportionally) as more words accumulate
--- history. This keeps the distribution gentle at both small and large
--- history sizes without needing any hand-tuned cap.
-function WordReview:pickFromHistory(history)
-	local entries = {}
-	local keys = {}
-	for key, entry in pairs(history.words or {}) do
-		-- words the user marked as mastered are not offered for review
-		if not entry.mastered then
-			table.insert(entries, entry)
-			table.insert(keys, key)
+-- One of the words saved in this book that are still to be learnt. A word that was
+-- saved more often comes up more often, but not in proportion: 12 times makes it
+-- 3.5 times as likely.
+function WordReview:pickSavedWord(plugin)
+	local rows, total_weight = {}, 0
+	for _, row in ipairs(WordStore.rows(plugin.ui, true)) do
+		if not row.mastered then
+			row.weight = 1 + math.log(math.max(1, row.count))
+			total_weight = total_weight + row.weight
+			rows[#rows + 1] = row
 		end
 	end
-
-	if #entries == 0 then
-		return nil
-	end
-
-	local weights = {}
-	local total_weight = 0
-	for i, entry in ipairs(entries) do
-		local count = math.max(1, tonumber(entry.count) or 1)
-		local weight = 1 + math.log(count)
-		weights[i] = weight
-		total_weight = total_weight + weight
-	end
-
-	local roll = math.random() * total_weight
-	local running = 0
-	for i, entry in ipairs(entries) do
-		running = running + weights[i]
-		if roll <= running then
-			return entry, keys[i]
+	local rest = math.random() * total_weight
+	for _, row in ipairs(rows) do
+		rest = rest - row.weight
+		if rest <= 0 then
+			return row
 		end
 	end
-
-	-- Floating point safety net: should be unreachable, but guarantees a
-	-- word is always returned rather than nil if rounding ever leaves a
-	-- sliver of `roll` unaccounted for.
-	return entries[#entries], keys[#entries]
+	return rows[#rows]
 end
 
 -- Locates the on-disk .ifo file for a given dictionary display name (the
@@ -1067,7 +817,7 @@ end
 -- giving up -- dictionaries with a compressed or otherwise-unsupported index
 -- are simply skipped in favor of the next one.
 --
--- Returns { word = "...", from_fallback = true } or nil if no dictionary
+-- Returns { word = "..." } or nil if no dictionary
 -- could produce anything at all (e.g. no dictionaries installed, or only
 -- compressed-index ones present).
 function WordReview:pickFallbackWord(plugin)
@@ -1097,7 +847,7 @@ function WordReview:pickFallbackWord(plugin)
 			if ok and ifo_path then
 				local ok2, word = pcall(randomWordFromIdx, ifo_path)
 				if ok2 and word and word ~= "" then
-					return { word = word, from_fallback = true }
+					return { word = word }
 				end
 			end
 		end
@@ -1106,33 +856,15 @@ function WordReview:pickFallbackWord(plugin)
 	return nil
 end
 
--- Top-level entry point: returns { word = "...", from_fallback = bool,
--- history_key = "..." or nil } for the word to review right now, or nil if
--- nothing could be found at all (no history and no usable dictionary -- an
--- edge case, but handled so the caller can simply skip showing anything
--- rather than crash). history_key is only set when the word came from this
--- book's history (never for a fallback pick), and lets maybeShowReview
--- correct that entry in place if the dictionary resolves it to a different
--- headword (see the migration comment in maybeShowReview).
---
--- Which sources are even tried is gated by getReviewSourceMode():
---   * SOURCE_MODE_RANDOM skips the saved-history lookup entirely, going
---     straight to a random dictionary word every time.
---   * SOURCE_MODE_SAVED never falls back to a random word -- if the user
---     hasn't manually saved anything yet (via the small selection menu's
---     "Save for review" button), this simply returns nil and no review
---     popup is shown at all, rather than silently substituting a random
---     word the user didn't ask for.
---   * SOURCE_MODE_BOTH (default) is the original behavior: prefer a saved
---     word, fall back to random when there isn't one yet.
+-- The word to review now, as { word = "..." }, or nil if there is none. The source
+-- mode decides where it comes from: "saved" never falls back to a random word.
 function WordReview:pickWordToReview(plugin)
 	local mode = self:getReviewSourceMode()
 
 	if mode ~= self.SOURCE_MODE_RANDOM then
-		local history = self:loadHistory(plugin)
-		local from_history, history_key = self:pickFromHistory(history)
-		if from_history then
-			return { word = from_history.word, from_fallback = false, history_key = history_key }
+		local row = self:pickSavedWord(plugin)
+		if row then
+			return row
 		end
 	end
 
@@ -1147,92 +879,11 @@ end
 -- Triggering the review popup on book open
 -------------------------------------------------------------------------------
 
--- Lazily migrates one history entry from an old, inflected-form key/word
--- (e.g. "sensata", saved before this fix) to the real dictionary headword
--- the current lookup just resolved to (e.g. "sensatez"). Called only right
--- after a *successful* real lookup for a word that came from this book's own
--- history (never for a fallback pick, which has no history entry to begin
--- with), so it always has a freshly-confirmed-good replacement in hand.
---
--- Deliberately incremental rather than a one-time bulk pass over every
--- book's history file: it piggybacks on a lookup that's already happening
--- (review picked this word, so it was already being searched), costs
--- nothing extra, and self-heals the file a little more each time a
--- previously-mis-recorded word happens to come up for review again. A word
--- that never comes up again simply keeps its old form forever -- harmless,
--- since it only means that one entry doesn't benefit from the fix, not that
--- anything breaks.
---
--- Preserves count/last_ts (this is a correction, not a new lookup) and, if
--- the resolved word normalizes to a key that already exists (e.g. two old
--- entries both actually resolve to the same headword), merges into that
--- entry instead of overwriting it, summing counts and keeping the more
--- recent last_ts -- so no history is silently lost to a collision.
---
--- old_word is the exact word this lookup was actually performed for
--- (choice.word); old_key must still resolve, via normalizeKey, to that same
--- word, and the entry stored under old_key must still be the one this pick
--- came from. This guards against ever renaming/merging the wrong entry --
--- e.g. if the history changed between picking the word and this callback
--- running (a concurrent lookup elsewhere, or the entry already having been
--- migrated in the meantime) -- so a mismatch is simply skipped rather than
--- risking a wrong edit. Combined with the new_key == old_key early return
--- below, this also guarantees an already-correct entry is never rewritten,
--- and a once-migrated entry (whose key no longer matches what an older,
--- stale `choice` thinks it is) is never reprocessed.
-function WordReview:correctHistoryEntry(plugin, old_key, old_word, resolved_word)
-	if not old_key or old_key == "" or not resolved_word or resolved_word == "" then
-		return
-	end
-
-	if self:normalizeKey(old_word) ~= old_key then
-		return -- stale reference; old_key no longer describes old_word
-	end
-
-	local new_key = self:normalizeKey(resolved_word)
-	if new_key == "" or new_key == old_key then
-		return -- already correct, or nothing sensible to migrate to
-	end
-
-	local history = self:loadHistory(plugin)
-	local old_entry = history.words[old_key]
-	if not old_entry or self:normalizeKey(old_entry.word) ~= old_key then
-		return -- already migrated (or changed) since old_key was picked
-	end
-
-	local existing = history.words[new_key]
-	if existing then
-		existing.count = (tonumber(existing.count) or 1) + (tonumber(old_entry.count) or 1)
-		existing.last_ts = math.max(tonumber(existing.last_ts) or 0, tonumber(old_entry.last_ts) or 0)
-		existing.word = resolved_word
-		if old_entry.context and old_entry.context ~= "" and (not existing.context or existing.context == "") then
-			existing.context = old_entry.context
-			existing.context_word = old_entry.context_word
-		end
-		-- merged entry is only mastered if both were
-		existing.mastered = (existing.mastered and old_entry.mastered) or nil
-	else
-		history.words[new_key] = {
-			word = resolved_word,
-			count = old_entry.count,
-			last_ts = old_entry.last_ts,
-			context = old_entry.context,
-			context_word = old_entry.context_word,
-			mastered = old_entry.mastered,
-		}
-	end
-
-	history.words[old_key] = nil
-	self:saveHistory(plugin, history)
-end
-
 -- Called from main.lua's onReaderReady and onResume. Looks up the chosen
 -- review word through the normal dictionary machinery and, on success,
 -- shows it using the plugin's existing floating popup -- with the
 -- breadcrumb replaced by a left-aligned "Word to review" title (see
--- main.lua:showReviewPopup) and no cascade/history side effects (this
--- lookup must not itself get recorded as a "consultation" in the history
--- file, or every review would inflate its own count).
+-- main.lua:showReviewPopup).
 --
 -- `trigger` identifies which event asked for this: "open" (book just
 -- opened) or "resume" (device just woke up). Each has its own independent
@@ -1278,369 +929,12 @@ function WordReview:maybeShowReview(plugin, trigger)
 		return
 	end
 
-	-- Lazy history migration: if this word came from the book's own history
-	-- (not a fallback pick) and the dictionary just resolved it to a
-	-- different headword than what was stored (e.g. the history still has
-	-- the old inflected form "sensata" from before this fix, and the
-	-- dictionary resolves it to "sensatez"), correct that entry in place so
-	-- future reviews search the real entry instead of repeating the same
-	-- failed lookup. Best-effort: never blocks showing the review popup.
-	--
-	-- The resolved headword is picked with plugin:getResolvedLookupWord,
-	-- the exact same dictionary-ranking/language-mode-aware logic the real
-	-- popup uses to decide which result is shown first -- not just the
-	-- first raw entry in `results` -- so the migration picks the same
-	-- headword a normal lookup would show, regardless of which dictionary
-	-- type or language is involved (definition dictionaries, StarDict
-	-- translation dictionaries, or any other format sdcv/KOReader
-	-- supports, all report `word` on their result the same way).
-	if choice.history_key then
-		local ok_resolve, resolved_word = pcall(function()
-			return plugin:getResolvedLookupWord(choice.word, results)
-		end)
-		if ok_resolve and resolved_word and resolved_word ~= "" then
-			local ok_migrate, err_migrate = pcall(function()
-				self:correctHistoryEntry(plugin, choice.history_key, choice.word, resolved_word)
-			end)
-			if not ok_migrate then
-				logger.warn("WordReview: history migration failed:", err_migrate)
-			end
-		end
-	end
-
 	plugin:showReviewPopup(choice.word, results)
 end
 
--------------------------------------------------------------------------------
--- Cross-book word management ("Manage saved words")
--------------------------------------------------------------------------------
---
--- Everything above this section deals with exactly one book at a time (the
--- book currently open), reading/writing its history file via
--- getSidecarDir(plugin). The management screen below is different: it needs
--- to find and edit the saved-word history of *every* book the user has ever
--- opened, not just the current one, so a book doesn't need to be open at all
--- for its saved words to show up or be deleted here.
---
--- To do that without needing every book to be currently open, this section
--- works from plain file paths instead of from plugin.ui.document:
---   * getKnownBookFiles() asks KOReader's own ReadHistory (the same list
---     that powers the stock "History" screen) for every file path KOReader
---     has ever opened, plus the currently open book (in case it's brand new
---     and not saved to ReadHistory yet).
---   * findHistoryPathForBook() re-derives each book's .sdr sidecar
---     directory straight from its file path via DocSettings:getSidecarDir,
---     exactly like getSidecarDir(plugin) does for the current book, except
---     it tries all three possible sidecar locations ("doc", "dir", "hash")
---     since the user's "where to store sidecar files" setting may have
---     changed over time and different books' sidecars can legitimately live
---     in different places.
---   * loadHistoryFromPath()/saveHistoryToPath() are the same load/save
---     logic as loadHistory()/saveHistory() above, just parameterized on an
---     explicit path instead of derived from plugin.
-
--- Every location DocSettings:getSidecarDir() knows how to compute a sidecar
--- directory for. Order doesn't matter here (unlike DocSettings's own
--- priority list) since we're only checking "does a history file exist
--- here", not deciding where to write a new one.
-local SIDECAR_LOCATIONS = { "doc", "dir", "hash" }
-
--- Returns every book file path KOReader knows about: everything in
--- ReadHistory (opened at some point, whether or not it still exists on
--- disk), plus the currently open book if it's not in there yet. Order is
--- whatever ReadHistory provides (most-recently-opened first) with the
--- current book appended last if it needed adding; the management screen
--- re-sorts its own rows anyway, so this order is not user-visible.
-function WordReview:getKnownBookFiles(plugin)
-	local files = {}
-	local seen = {}
-
-	local ok, ReadHistory = pcall(require, "readhistory")
-	if ok and ReadHistory then
-		pcall(function() ReadHistory:reload() end)
-		for _, v in ipairs(ReadHistory.hist or {}) do
-			if v.file and v.file ~= "" and not seen[v.file] then
-				seen[v.file] = true
-				table.insert(files, v.file)
-			end
-		end
-	end
-
-	local doc = plugin and plugin.ui and plugin.ui.document
-	local current_file = doc and doc.file
-	if current_file and current_file ~= "" and not seen[current_file] then
-		seen[current_file] = true
-		table.insert(files, current_file)
-	end
-
-	return files
-end
-
--- Finds this book's wordreview_history.lua on disk, if it has one, by
--- trying every sidecar location it could plausibly be in. Returns the full
--- path, or nil if this book has no saved words at all (no history file in
--- any location).
-function WordReview:findHistoryPathForBook(file)
-	if not file or file == "" then
-		return nil
-	end
-
-	for _, location in ipairs(SIDECAR_LOCATIONS) do
-		local ok, sidecar_dir = pcall(function()
-			return DocSettings:getSidecarDir(file, location)
-		end)
-		if ok and sidecar_dir and sidecar_dir ~= "" then
-			local path = sidecar_dir .. "/" .. self.HISTORY_FILENAME
-			if lfs.attributes(path, "mode") == "file" then
-				return path
-			end
-		end
-	end
-
-	return nil
-end
-
--- Same as loadHistory() above, but for an explicit path rather than one
--- derived from plugin.ui.document. Same guarantees: always returns a
--- well-formed { words = {} } table, never errors out.
-function WordReview:loadHistoryFromPath(path)
-	if not path or lfs.attributes(path, "mode") ~= "file" then
-		return { words = {} }
-	end
-
-	local ok, chunk_or_err = pcall(loadfile, path)
-	if not ok or not chunk_or_err then
-		logger.warn("WordReview: failed to load history file:", path, chunk_or_err)
-		quarantineHistoryFile(path)
-		return { words = {} }
-	end
-
-	local ok2, data = pcall(chunk_or_err)
-	if not ok2 or type(data) ~= "table" then
-		logger.warn("WordReview: history file did not evaluate to a table:", path)
-		quarantineHistoryFile(path)
-		return { words = {} }
-	end
-
-	if type(data.words) ~= "table" then
-		data.words = {}
-	end
-
-	return data
-end
-
--- Same as saveHistory() above, but writes to an explicit path (the sidecar
--- directory is simply path's parent directory) instead of deriving one from
--- plugin.ui.document. Same atomic-replace-via-temp-file approach.
-function WordReview:saveHistoryToPath(path, history)
-	if not path or path == "" then
-		return false
-	end
-
-	local sidecar_dir = path:match("^(.*)/[^/]+$")
-	if sidecar_dir then
-		local ok_dir = pcall(function()
-			DocSettings:ensureSidecar(sidecar_dir)
-		end)
-		if not ok_dir and lfs.attributes(sidecar_dir, "mode") ~= "directory" then
-			pcall(lfs.mkdir, sidecar_dir)
-		end
-	end
-
-	local serialized, err = dump(history)
-	if not serialized then
-		logger.warn("WordReview: failed to serialize history:", err)
-		return false
-	end
-
-	local tmp_path = path .. ".tmp"
-	local f, open_err = io.open(tmp_path, "w")
-	if not f then
-		logger.warn("WordReview: failed to open history file for writing:", tmp_path, open_err)
-		return false
-	end
-	local wrote = f:write("return ", serialized)
-	local flushed = f:flush()
-	local closed = f:close()
-	if not (wrote and flushed and closed) then
-		-- Short write (disk full, I/O error): never replace a good history
-		-- file with a truncated one.
-		logger.warn("WordReview: failed to write history file:", tmp_path)
-		os.remove(tmp_path)
-		return false
-	end
-
-	local ok_rename = os.rename(tmp_path, path)
-	if not ok_rename then
-		logger.warn("WordReview: failed to replace history file:", path)
-		os.remove(tmp_path)
-		return false
-	end
-
-	return true
-end
-
--- Best-effort book display name: tries the book's own doc_props (title,
--- and author if present) via DocSettings, exactly like KOReader's own
--- History/Collections screens do, falling back to the bare filename (no
--- extension) if this book has no readable metadata at all -- e.g. a book
--- that was opened once, deleted, and only survives here because it still
--- has a saved word. Deliberately only called for books that already passed
--- findHistoryPathForBook (i.e. actually have saved words), since opening
--- DocSettings for every book in ReadHistory regardless would be wasteful.
-function WordReview:getBookDisplayTitle(file)
-	local ok, doc_settings = pcall(function()
-		return DocSettings:open(file)
-	end)
-	if ok and doc_settings then
-		local ok2, doc_props = pcall(function()
-			return doc_settings:readSetting("doc_props")
-		end)
-		if ok2 and type(doc_props) == "table" and doc_props.title and doc_props.title ~= "" then
-			return doc_props.title, doc_props.authors
-		end
-	end
-
-	local base = file:match("([^/]+)$") or file
-	base = base:gsub("%.%w+$", "")
-	return base, nil
-end
-
--- The single source of truth for the management screen: scans every known
--- book (see getKnownBookFiles), loads whichever of them actually have a
--- saved-word history, and flattens all of it into one flat list of rows --
--- one row per saved word, each carrying enough to both display it (word,
--- book title/author, save date, times saved) and delete it again
--- (history_path + key identify exactly which file and entry to edit).
---
--- Sorted most-recently-saved first, which is the most useful default for a
--- "manage everything I've saved" screen -- new words naturally show up at
--- the top instead of the user having to hunt for them.
-function WordReview:collectSavedWordRows(plugin)
-	local rows = {}
-
-	for _, file in ipairs(self:getKnownBookFiles(plugin)) do
-		local history_path = self:findHistoryPathForBook(file)
-		if history_path then
-			local history = self:loadHistoryFromPath(history_path)
-			local book_title, book_author = self:getBookDisplayTitle(file)
-			for key, entry in pairs(history.words or {}) do
-				table.insert(rows, {
-					history_path = history_path,
-					book_file = file,
-					book_title = book_title,
-					book_author = book_author,
-					key = key,
-					word = entry.word or key,
-					count = tonumber(entry.count) or 1,
-					last_ts = tonumber(entry.last_ts) or 0,
-					context = entry.context,
-					context_word = entry.context_word,
-					mastered = entry.mastered and true or false,
-				})
-			end
-		end
-	end
-
-	table.sort(rows, function(a, b)
-		if a.last_ts ~= b.last_ts then
-			return a.last_ts > b.last_ts
-		end
-		return (a.word or "") < (b.word or "")
-	end)
-
-	return rows
-end
-
--- Deletes a batch of rows (as produced by collectSavedWordRows) from disk.
--- Rows are grouped by history_path first so a book with several selected
--- words only gets its history file loaded and re-saved once, not once per
--- word. Best-effort per file: a save failure for one book's history doesn't
--- stop the others from being processed.
-function WordReview:deleteWordRows(rows_to_delete)
-	local keys_by_path = {}
-	for _, row in ipairs(rows_to_delete) do
-		local keys = keys_by_path[row.history_path]
-		if not keys then
-			keys = {}
-			keys_by_path[row.history_path] = keys
-		end
-		keys[row.key] = true
-	end
-
-	for path, keys in pairs(keys_by_path) do
-		local history = self:loadHistoryFromPath(path)
-		for key in pairs(keys) do
-			history.words[key] = nil
-		end
-		self:saveHistoryToPath(path, history)
-	end
-end
-
--- Toggles the "mastered" flag for a single saved word (a row as produced by
--- collectSavedWordRows), used by the Flashcards screen's "Mark as Mastered"
--- button. Purely a per-word boolean on that word's own history entry, in the
--- same book history file every other per-word field already lives in --
--- doesn't affect count/last_ts/context, and doesn't remove the word from the
--- saved list (mastered words simply grow a small checkmark in the list, and
--- can still be reviewed/unmastered later). Updates `row.mastered` in place
--- on success so the caller's already-built row list stays in sync without
--- needing a full reload.
-function WordReview:setWordMastered(row, mastered)
-	if not row or not row.history_path or not row.key then
-		return false
-	end
-
-	local history = self:loadHistoryFromPath(row.history_path)
-	local entry = history.words[row.key]
-	if not entry then
-		return false
-	end
-
-	entry.mastered = mastered and true or false
-	local ok = self:saveHistoryToPath(row.history_path, history)
-	if ok then
-		row.mastered = entry.mastered
-	end
-	return ok
-end
-
--- Builds the one-line-per-word right-hand label: book title (plus author,
--- if known), the save date, and, if the word was looked up more than once,
--- how many times -- everything collectSavedWordRows has available besides
--- the word itself.
-function WordReview:formatRowMandatory(row)
-	local book_part = row.book_title or ""
-	if row.book_author and row.book_author ~= "" then
-		book_part = book_part .. " (" .. row.book_author .. ")"
-	end
-
-	local date_part = nil
-	if row.last_ts and row.last_ts > 0 then
-		local ok, formatted = pcall(datetime.secondsToDateTime, row.last_ts)
-		if ok and formatted then
-			date_part = formatted
-		end
-	end
-
-	local count_part = nil
-	if row.count and row.count > 1 then
-		count_part = T(_("seen %1×"), row.count)
-	end
-
-	local parts = {}
-	if book_part ~= "" then table.insert(parts, book_part) end
-	if date_part then table.insert(parts, date_part) end
-	if count_part then table.insert(parts, count_part) end
-
-	return table.concat(parts, "  ·  ")
-end
-
--- Row identity used by the list screen's multi-select mode below: nil ==
--- not in select mode; a set of these ids == select mode, with each
--- currently-checked row's id present as a key.
-function WordReview:rowId(row)
-	return row.history_path .. "\1" .. row.key
+-- Identifies a word in the list while several are being selected.
+local function rowId(row)
+	return tostring(row.book) .. row.key
 end
 
 -------------------------------------------------------------------------------
@@ -1695,7 +989,7 @@ function WordReview:showManageWordsScreen(plugin)
 			if filter == "mastered" then
 				if row.mastered then table.insert(out, row) end
 			elseif filter == "book" then
-				if not row.mastered and row.book_file == current_book_file then
+				if not row.mastered and row.is_this_book then
 					table.insert(out, row)
 				end
 			else -- "all"
@@ -1711,7 +1005,7 @@ function WordReview:showManageWordsScreen(plugin)
 	local function bookCount()
 		local n = 0
 		for _, row in ipairs(rows) do
-			if not row.mastered and row.book_file == current_book_file then n = n + 1 end
+			if not row.mastered and row.is_this_book then n = n + 1 end
 		end
 		return n
 	end
@@ -1733,11 +1027,11 @@ function WordReview:showManageWordsScreen(plugin)
 	end
 
 	local function reloadRows()
-		rows = self:collectSavedWordRows(plugin)
+		rows = WordStore.rows(plugin.ui)
 		if selected then
 			local still_present = {}
 			for _, row in ipairs(rows) do
-				local id = self:rowId(row)
+				local id = rowId(row)
 				if selected[id] then
 					still_present[id] = true
 				end
@@ -1754,12 +1048,14 @@ function WordReview:showManageWordsScreen(plugin)
 		selected = {}
 	end
 
-	local function confirmAndDelete(rows_to_delete, message)
+	local function confirmAndDelete(rows_to_delete, message, delete)
 		UIManager:show(ConfirmBox:new({
 			text = message,
 			ok_text = _("Delete"),
 			ok_callback = function()
-				self:deleteWordRows(rows_to_delete)
+				if not delete(rows_to_delete) then
+					plugin:notify(_("The change could not be saved."))
+				end
 				exitSelectMode()
 				reloadRows()
 				rebuild()
@@ -1796,7 +1092,9 @@ function WordReview:showManageWordsScreen(plugin)
 		end, {
 			start_index = start_index,
 			on_delete = function(current_row)
-				self:deleteWordRows({ current_row })
+				if not WordStore.remove({ current_row }) then
+					plugin:notify(_("The change could not be saved."))
+				end
 			end,
 			on_view_mastered = jumpToMastered,
 		})
@@ -1805,7 +1103,7 @@ function WordReview:showManageWordsScreen(plugin)
 	local function showSelectModeActions()
 		local selected_rows = {}
 		for _, row in ipairs(rows) do
-			if selected[self:rowId(row)] then
+			if selected[rowId(row)] then
 				table.insert(selected_rows, row)
 			end
 		end
@@ -1823,7 +1121,7 @@ function WordReview:showManageWordsScreen(plugin)
 						callback = function()
 							UIManager:close(dialog)
 							for _, row in ipairs(filteredRows()) do
-								selected[self:rowId(row)] = true
+								selected[rowId(row)] = true
 							end
 							rebuild()
 						end,
@@ -1844,7 +1142,7 @@ function WordReview:showManageWordsScreen(plugin)
 						enabled = actions_enabled,
 						callback = function()
 							UIManager:close(dialog)
-							confirmAndDelete(selected_rows, T(_("Delete %1 selected word(s)?"), count))
+							confirmAndDelete(selected_rows, T(_("Delete %1 selected word(s)?"), count), WordStore.remove)
 						end,
 					},
 				},
@@ -1886,7 +1184,7 @@ function WordReview:showManageWordsScreen(plugin)
 						enabled = #rows > 0,
 						callback = function()
 							UIManager:close(dialog)
-							confirmAndDelete(rows, _("Delete ALL saved words, from every book?\nThis cannot be undone."))
+							confirmAndDelete(rows, _("Delete ALL saved words, from every book?\nThis cannot be undone."), WordStore.removeAll)
 						end,
 					},
 				},
@@ -1913,7 +1211,7 @@ function WordReview:showManageWordsScreen(plugin)
 	local function openRandomBook()
 		local pool = {}
 		for _, row in ipairs(rows) do
-			if not row.mastered and row.book_file == current_book_file then
+			if not row.mastered and row.is_this_book then
 				table.insert(pool, row)
 			end
 		end
@@ -2064,7 +1362,7 @@ function WordReview:showManageWordsScreen(plugin)
 			local col = 0
 			local current_row_children = {}
 			for idx, row in ipairs(shown_rows) do
-				local id = self:rowId(row)
+				local id = rowId(row)
 				local is_dimmed = selected and selected[id] and true or false
 				local box = buildWordRow(row, box_w, box_h, is_dimmed, function()
 					if selected then
@@ -2299,12 +1597,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 	local rebuild -- forward declaration
 
 	local function masteredCount()
-		local all_rows = self:collectSavedWordRows(plugin)
-		local n = 0
-		for _, r in ipairs(all_rows) do
-			if r.mastered then n = n + 1 end
-		end
-		return n
+		return WordStore.countMastered()
 	end
 
 	local function exit()
@@ -2331,7 +1624,9 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 
 	local function toggleMastered()
 		local row = rows[index]
-		self:setWordMastered(row, not row.mastered)
+		if not WordStore.setMastered(row, not row.mastered) then
+			plugin:notify(_("The change could not be saved."))
+		end
 		rebuild()
 	end
 
@@ -2542,9 +1837,10 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			body_widget,
 		}
 		if not definition_mode then
-			local book_label = row.book_title or ""
-			if row.book_author and row.book_author ~= "" then
-				book_label = book_label .. " (" .. row.book_author .. ")"
+			local book_label, authors = WordStore.titleOf(row)
+			book_label = book_label or ""
+			if authors and authors ~= "" then
+				book_label = book_label .. " (" .. authors .. ")"
 			end
 			local book_widget = TextBoxWidget:new({
 				text = book_label ~= "" and book_label or _("Unknown book"),

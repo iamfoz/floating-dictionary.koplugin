@@ -37,6 +37,9 @@ msgstr "Añadir nota"
 msgid "Added \"%1\" to Vocabulary Builder."
 msgstr "«%1» añadida a Vocabulary Builder."
 
+msgid "Added \"%1\" to Vocabulary Builder. Word Review could not save it."
+msgstr "«%1» añadida a Vocabulary Builder. No se pudo guardar en Repaso de palabras."
+
 msgid "Added \"%1\" to Word Review and Vocabulary Builder."
 msgstr "«%1» añadida a Repaso de palabras y a Vocabulary Builder."
 
@@ -547,6 +550,9 @@ msgstr "Texto que se muestra en este botón. Déjalo en blanco para usar el nomb
 msgid "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."
 msgstr "La respuesta no procede de GitHub. Si esta red wifi tiene una página de acceso, inicia sesión primero."
 
+msgid "The change could not be saved."
+msgstr "No se pudo guardar el cambio."
+
 msgid "The download address is not secure (https)."
 msgstr "La dirección de descarga no es segura (https)."
 
@@ -657,9 +663,6 @@ msgstr "oculto"
 
 msgid "none, using text"
 msgstr "ninguno"
-
-msgid "seen %1×"
-msgstr "visto %1×"
 
 msgid "shown"
 msgstr "visible"

@@ -32,9 +32,9 @@ local Notification = require("ui/widget/notification")
 -- The plugin's own modules. KOReader keeps the modules of all plugins in one
 -- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
 -- without looking at theirs, and theirs are put back afterwards.
-local L10n, TextUtil, HighlightStyles, Updater, WordReview, engine_mod
+local L10n, TextUtil, HighlightStyles, Updater, WordStore, WordReview, engine_mod
 do
-	local names = { "l10n", "textutil", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordreview" }
+	local names = { "l10n", "textutil", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordreview" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil
@@ -46,6 +46,7 @@ do
 	-- Checks GitHub Releases for a newer version and installs it.
 	Updater = require("updater")
 	-- The words saved for review, and the screens that show them.
+	WordStore = require("wordstore")
 	WordReview = require("wordreview")
 	-- FastDict, the StarDict engine that answers lookups inside KOReader.
 	engine_mod = require("engine")
@@ -6844,7 +6845,7 @@ function FloatingDictionary:addSelectionToWordReview(word, selected)
 				logger.warn("FloatingDictionary: no context for the saved word:", context)
 				context, context_word = nil, nil
 			end
-			return WordReview:recordLookup(self, word, context, context_word)
+			return WordStore.add(self.ui, word, context, context_word)
 		end)
 		if not ok then
 			logger.warn("FloatingDictionary: addSelectionToWordReview failed:", result)
@@ -6867,6 +6868,8 @@ function FloatingDictionary:addSelectionToWordReview(word, selected)
 	-- where, since from the user's point of view this is one save action.
 	if saved_to_word_review and saved_to_vocab_builder then
 		return self:notify(T(_("Added \"%1\" to Word Review and Vocabulary Builder."), word))
+	elseif saved_to_vocab_builder and want_word_review then
+		return self:notify(T(_("Added \"%1\" to Vocabulary Builder. Word Review could not save it."), word))
 	elseif saved_to_vocab_builder then
 		return self:notify(T(_("Added \"%1\" to Vocabulary Builder."), word))
 	end

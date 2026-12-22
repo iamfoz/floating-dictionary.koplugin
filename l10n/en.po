@@ -37,6 +37,9 @@ msgstr "Add Note"
 msgid "Added \"%1\" to Vocabulary Builder."
 msgstr "Added \"%1\" to Vocabulary Builder."
 
+msgid "Added \"%1\" to Vocabulary Builder. Word Review could not save it."
+msgstr "Added \"%1\" to Vocabulary Builder. Word Review could not save it."
+
 msgid "Added \"%1\" to Word Review and Vocabulary Builder."
 msgstr "Added \"%1\" to Word Review and Vocabulary Builder."
 
@@ -547,6 +550,9 @@ msgstr "Text shown on this button. Leave blank to use the plugin's own name."
 msgid "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."
 msgstr "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."
 
+msgid "The change could not be saved."
+msgstr "The change could not be saved."
+
 msgid "The download address is not secure (https)."
 msgstr "The download address is not secure (https)."
 
@@ -657,9 +663,6 @@ msgstr "hidden"
 
 msgid "none, using text"
 msgstr "none, using text"
-
-msgid "seen %1×"
-msgstr "seen %1×"
 
 msgid "shown"
 msgstr "shown"
