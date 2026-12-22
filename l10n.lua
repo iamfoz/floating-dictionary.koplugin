@@ -3,12 +3,10 @@ l10n.lua -- Self-contained GNU gettext (.po) loader for the Floating
 Dictionary plugin, with an in-plugin "Language" setting.
 
 WHY THIS EXISTS
-KOReader's own `gettext` module follows the *device's* system language and
-reads .po files from KOReader's own l10n/ tree. This plugin instead wants an
-independent "Language" option inside its own settings menu, selectable
-regardless of what language the rest of KOReader is running in. This module
-provides that, reading .po files bundled with the plugin itself
-(<plugin_dir>/l10n/<code>.po).
+KOReader's own `gettext` module reads .po files from KOReader's own l10n/ tree,
+which knows nothing of this plugin. This module reads the ones that come with
+the plugin (<plugin_dir>/l10n/<code>.po). It follows the language of KOReader
+until the reader chooses another one in the plugin's settings.
 
 CONVENTION (standard GNU gettext, same as KOReader itself)
 The msgid is the literal English source string used in the code, e.g.:
@@ -162,25 +160,44 @@ local function loadLanguage(code)
 	return catalog
 end
 
--- Returns the currently selected language code, falling back to the
--- default if nothing has been chosen yet or the saved choice is no longer
--- shipped with the plugin.
-function L.getLanguage()
-	local code = G_reader_settings and G_reader_settings:readSetting(SETTING_LANGUAGE)
-	if not code then
-		return L.DEFAULT_LANGUAGE
-	end
+local function isAvailable(code)
 	for _, lang in ipairs(L.AVAILABLE_LANGUAGES) do
 		if lang.code == code then
-			return code
+			return true
 		end
 	end
-	return L.DEFAULT_LANGUAGE
+	return false
 end
 
+-- The language that the reader has chosen for the plugin, or nil.
+function L.getChosenLanguage()
+	local code = G_reader_settings and G_reader_settings:readSetting(SETTING_LANGUAGE)
+	return isAvailable(code) and code or nil
+end
+
+-- The language of the plugin: the chosen one, or else that of KOReader, as long
+-- as there is a translation.
+function L.getLanguage()
+	local chosen = L.getChosenLanguage()
+	if chosen then
+		return chosen
+	end
+	-- KOReader writes "pt_BR" and "pt_PT", and "C" for English.
+	local code = G_reader_settings and G_reader_settings:readSetting("language")
+	code = type(code) == "string" and code:gsub("_", "-") or ""
+	if isAvailable(code) then
+		return code
+	end
+	code = code:match("^%a+") or ""
+	return isAvailable(code) and code or L.DEFAULT_LANGUAGE
+end
+
+-- code: one of L.AVAILABLE_LANGUAGES, or nil to follow KOReader again.
 function L.setLanguage(code)
-	if G_reader_settings then
+	if code then
 		G_reader_settings:saveSetting(SETTING_LANGUAGE, code)
+	else
+		G_reader_settings:delSetting(SETTING_LANGUAGE)
 	end
 end
 

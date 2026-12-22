@@ -3,7 +3,6 @@ local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
-local Font = require("ui/font")
 local FontList = require("fontlist")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
@@ -23,9 +22,9 @@ local userpatch = require("userpatch")
 -- The plugin's own modules. KOReader keeps the modules of all plugins in one
 -- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
 -- without looking at theirs, and theirs are put back afterwards.
-local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
+local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, Arrange, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
 do
-	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordscreens", "wordreview", "floatingdictionary_about" }
+	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "arrange", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordscreens", "wordreview", "floatingdictionary_about" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil
@@ -40,6 +39,8 @@ do
 	LookupHelp = require("lookuphelp")
 	-- The buttons that other plugins add to KOReader's dictionary window.
 	PluginButtons = require("pluginbuttons")
+	-- The lists of the settings that the reader puts in order.
+	Arrange = require("arrange")
 	-- The extra highlight styles, their settings and their menu.
 	HighlightStyles = require("highlightstyles")
 	-- Checks GitHub Releases for a newer version and installs it.
@@ -58,10 +59,6 @@ end
 local _ = L10n.gettext
 local Screen = Device.screen
 
--- Declared up-front (before FloatingDictAnim below) so that
--- FloatingDictAnim.isEnabled() closes over this actual local instead of
--- accidentally reading a global of the same name (which would always be
--- nil, making the animations toggle silently no-op).
 local SETTING_ANIMATIONS_ENABLED = "floatingdictionary_animations_enabled"
 
 -- There is a new FloatingDictionary instance for every book, but the patches to
@@ -74,8 +71,7 @@ local fastdict_shared = {
 	no_look_alikes = false, -- during a look-up that has no use for words that are only spelt like the one asked for
 }
 
--- KOReader's page-turn animation, for the card. Some Kindles draw it, and a user
--- patch can teach it to other devices.
+-- KOReader's page-turn animation, for the card. Some Kindles draw it, and a user patch can teach it to other devices.
 local FloatingDictAnim = {}
 
 function FloatingDictAnim.isPossible()
@@ -87,8 +83,7 @@ function FloatingDictAnim.isEnabled()
 	return FloatingDictAnim.isPossible() and G_reader_settings:nilOrTrue(SETTING_ANIMATIONS_ENABLED)
 end
 
--- The next refresh of the screen is animated: from left to right (forward) or
--- from right to left.
+-- The next refresh of the screen is animated: from left to right (forward) or from right to left.
 local function animateNextRefresh(forward)
 	if FloatingDictAnim.isEnabled() then
 		Screen:setSwipeDirection(forward)
@@ -116,100 +111,51 @@ end
 
 local FloatingDictionary = WidgetContainer:extend({
 	name = "floatingdictionary", -- installed copies refuse an update without this line
-	-- Item 16: the plugin now also loads with no book open (e.g. from the
-	-- file browser), so it can offer a small "Word Review" / "Manage saved
-	-- words" menu there -- see addToMainMenu below, which shows a much
-	-- simpler menu in that case, and init(), which skips all the
-	-- reader-only patching when there's no document to patch against.
-	is_doc_only = false,
+	is_doc_only = false, -- the file browser gets a short menu, see addToMainMenu()
 })
 
--- UI constants ---------------------------------------------------------------
+-- Settings --------------------------------------------------------------------
 
--- Default card height (fraction of screen height) and the selectable range
--- exposed in the KOReader settings menu. The actual value in effect is
--- read from SETTING_CARD_HEIGHT_RATIO via FloatingDictionary:getCardHeightRatio().
+-- The card, and the small menu with the buttons beside a word that was selected.
+-- Each of the two can be used without the other.
+local SETTING_ENABLED = "floatingdictionary_enabled"
+local SETTING_SMALL_MENU_ENABLED = "floatingdictionary_small_menu_enabled"
+-- Highlights several words at once instead of asking what to do with them, see
+-- patchHoldRelease().
+local SETTING_SMART_HIGHLIGHT_ENABLED = "floatingdictionary_smart_highlight_enabled"
+-- FastDict answers look-ups inside KOReader, see patchFastDict(). What it cannot
+-- answer goes to sdcv as before.
+local SETTING_FASTDICT_ENABLED = "floatingdictionary_fastdict_enabled"
+
+-- The buttons of the card: { [id] = false } for hidden ones, the ids in their
+-- order, and the reader's own texts and icons by id. An icon is the name of a file
+-- in the folder below, and hides the text as long as the file is there.
+local SETTING_VISIBLE_ACTIONS = "floatingdictionary_visible_actions"
+local SETTING_ACTIONS_ORDER = "floatingdictionary_actions_order"
+local SETTING_ACTION_CUSTOM_LABELS = "floatingdictionary_action_custom_labels"
+local SETTING_ACTION_CUSTOM_ICONS = "floatingdictionary_action_custom_icons"
+local CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
+local SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
+-- The ids of the buttons of the small menu, in their order.
+local SETTING_SMALL_MENU_BUTTONS = "floatingdictionary_smallmenu_buttons"
+-- The names of the dictionaries, the preferred one first.
+local SETTING_DICTIONARY_ORDER = "floatingdictionary_dictionary_order"
+
+-- The most that the card may take of the height of the screen.
+local SETTING_CARD_HEIGHT_RATIO = "floatingdictionary_card_height_ratio"
 local PANEL_MAX_HEIGHT_RATIO = 0.38
 local CARD_HEIGHT_RATIO_MIN = 0.20
 local CARD_HEIGHT_RATIO_MAX = 0.70
-
--- Popup border thickness/darkness: user-configurable from the settings menu
--- (same SpinWidget dialog KOReader itself uses for things like "Gray
--- highlight opacity"), applied to the dictionary card. Thickness is in
--- pixels; darkness is 0.0 (white/invisible) - 1.0 (solid black), converted
--- to a grayscale color via Blitbuffer.Color8 wherever the border is drawn.
 local SETTING_POPUP_BORDER_THICKNESS = "floatingdictionary_popup_border_thickness"
-local SETTING_POPUP_BORDER_DARKNESS = "floatingdictionary_popup_border_darkness"
 local POPUP_BORDER_THICKNESS_DEFAULT = Size.border.thin
 local POPUP_BORDER_THICKNESS_MIN = 0
 local POPUP_BORDER_THICKNESS_MAX = 10
-local POPUP_BORDER_DARKNESS_DEFAULT = 1.0 -- matches the previous fixed Blitbuffer.COLOR_DARK_GRAY look
+local SETTING_POPUP_BORDER_DARKNESS = "floatingdictionary_popup_border_darkness"
+local POPUP_BORDER_DARKNESS_DEFAULT = 1.0
 local POPUP_BORDER_DARKNESS_MIN = 0.0
 local POPUP_BORDER_DARKNESS_MAX = 1.0
-local POPUP_BORDER_DARKNESS_STEP = 0.1
-
-local SETTING_ENABLED = "floatingdictionary_enabled"
-local SETTING_VISIBLE_ACTIONS = "floatingdictionary_visible_actions"
-local SETTING_ACTIONS_ORDER = "floatingdictionary_actions_order"
-local SETTING_SMALL_MENU_BUTTONS = "floatingdictionary_smallmenu_buttons"
--- The reader's own text for a button of the card, by the id of its action.
-local SETTING_ACTION_CUSTOM_LABELS = "floatingdictionary_action_custom_labels"
--- The same for an icon, a file in floatingdictionary-images/. It wins over the
--- text, as long as the file is there (see newButton).
-local SETTING_ACTION_CUSTOM_ICONS = "floatingdictionary_action_custom_icons"
--- Name of the folder (inside the plugin's own directory) the user drops
--- their own .svg files into for use as button icons.
-local CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
-
--- Persisted, user-defined display order for *installed dictionaries*
--- (definitions, translations, synonyms, antonyms, etymology, conjugations,
--- pronunciation, usage examples, thesauri, or any other kind KOReader can
--- query). Stored as a plain array of dictionary display names (the same
--- strings KOReader reports in result.dict), most-preferred first. See
--- getDictionaryOrderSetting/moveDictionaryInOrder/genDictionaryOrderMenu and
--- sortEntries below.
-local SETTING_DICTIONARY_ORDER = "floatingdictionary_dictionary_order"
-local SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
--- Smart Highlight: when enabled, a 2+ word selection is silently turned into
--- a plain KOReader highlight (no dictionary popup, no small menu,
--- no dialog of any kind) instead of going through this plugin's normal
--- phrase-selection flow. Off by default -- see patchHoldRelease and
--- createSmartHighlight below for where the decision is made and acted on.
-local SETTING_SMART_HIGHLIGHT_ENABLED = "floatingdictionary_smart_highlight_enabled"
--- Small menu (the compact "Highlight / Add Note / Save
--- for review / ..." card shown next to a selection): its own on/off switch,
--- independent from "Enable Floating Dictionary" (isPreviewEnabled). Turning
--- the dictionary popup off no longer implicitly turns this off too, and vice
--- versa -- a user who only wants the small menu (e.g. to highlight/save
--- words) but not the floating dictionary card, or only wants the dictionary
--- card but not the small menu, can now have either independently. On by
--- default, matching existing behavior for users who never touch this
--- setting. See isSmallMenuEnabled/setSmallMenuEnabled below, and the guard
--- in the patched showDict where this is actually consulted.
-local SETTING_SMALL_MENU_ENABLED = "floatingdictionary_small_menu_enabled"
--- Popup text size (an absolute point size from the fixed POPUP_FONT_SIZES
--- list), user-configurable from the settings menu with the same
--- SpinWidget-based picker "Popup border thickness" uses. Replaces the old
--- A+/A- footer buttons, which adjusted a delta off UI_FONT_SIZE instead.
-local SETTING_POPUP_FONT_SIZE = "floatingdictionary_popup_font_size"
--- Card height as a fraction of the screen height, user-configurable from the
--- KOReader settings menu so small screens (e.g. 6") and large ones (10"+)
--- can each pick a card size that fits them well. Replaces the old fixed
--- PANEL_MAX_HEIGHT_RATIO constant, which is now only the default value.
-local SETTING_CARD_HEIGHT_RATIO = "floatingdictionary_card_height_ratio"
--- Whether the dictionary popup hugs the selected word itself, or always
--- anchors flush to the top/bottom screen edge regardless of where the
--- selection is. The small "Highlight/Add Note" menu is NOT affected: it
--- always stays next to the selection. Both
--- modes still pick top vs. bottom automatically based on which half of the
--- screen the selection is in (see Card.hasMoreRoomAbove) -- this setting only
--- controls how close to the selection the card lands within that chosen
--- side. "near_word" (default) is the newer hug-the-selection behavior;
--- "screen_edge" restores the older, simpler edge-anchored placement for
--- anyone who prefers a fixed, predictable spot over one that moves with
--- the selection. See getPopupPositionMode/setPopupPositionMode below and
--- the two positioning blocks that read them (both
--- in card.lua).
+-- Whether the card stands right beside the word, or always at the edge of the
+-- screen. The small menu is always beside the word.
 local SETTING_POPUP_POSITION_MODE = "floatingdictionary_popup_position_mode"
 local POPUP_POSITION_NEAR_WORD = "near_word"
 local POPUP_POSITION_SCREEN_EDGE = "screen_edge"
@@ -217,35 +163,11 @@ local VALID_POPUP_POSITION_MODES = {
 	[POPUP_POSITION_NEAR_WORD] = true,
 	[POPUP_POSITION_SCREEN_EDGE] = true,
 }
--- Cascading lookups (tapping a cross-reference link inside a definition,
--- which KOReader re-routes through ReaderDictionary:showDict, same as any
--- other lookup) always stack on top of the previous lookup with a
--- breadcrumb trail; this is no longer a user-configurable option.
--- Name (not path) of a font face the user picked from the settings menu to
--- always use in the preview, overriding the book/global-CRE font detection
--- done in card.lua. nil/unset means "use the book's font" (default).
+-- The name of a font for the card. Without one, it has the font of the book.
 local SETTING_FONT_FAMILY = "floatingdictionary_font_family"
--- NOTE: The previous "Display mode" feature (Personal / Minimal / Full /
--- Language learner) has been removed entirely, along with its setting key,
--- its constants, its generator/menu entry, and every render-path check
--- that consulted it. Footer visibility is now driven solely by
--- isActionVisible()/isShowExternalButtonsEnabled().
-
--- FastDict: whether instant (in-process) lookups are enabled. When on, the
--- patched ReaderDictionary:rawSdcv (installed by patchFastDict below) tries
--- to answer exact-search lookups itself before sdcv is ever spawned; any
--- fuzzy search, special query syntax, unsupported dictionary, or engine
--- error transparently falls through to the original sdcv path, so enabling
--- this can only ever speed lookups up, never break them.
-local SETTING_FASTDICT_ENABLED = "floatingdictionary_fastdict_enabled"
-
--- Popup text size: a fixed, user-chosen point size. Selectable from the settings menu (see
--- showPopupFontSizeDialog), same SpinWidget-based picker used for "Popup
--- border thickness", but stepping through this fixed list of predefined
--- sizes rather than a continuous range. Footer buttons keep scaling
--- proportionally to whatever size is chosen, same as before.
+local SETTING_POPUP_FONT_SIZE = "floatingdictionary_popup_font_size"
+-- The sizes for the text of the card. The buttons grow with it.
 local POPUP_FONT_SIZES = { 12, 16, 20, 22, 24, 26, 28, 30, 34, 38, 44 }
-local POPUP_FONT_SIZE_DEFAULT = Card.FONT_SIZE
 
 local ACTION_HIGHLIGHT = "highlight"
 local ACTION_SEARCH_BOOK = "search_book"
@@ -256,12 +178,10 @@ local ACTION_NAV_PREV = "nav_prev"
 local ACTION_NAV_NEXT = "nav_next"
 local ACTION_EXTERNAL = "external_plugins"
 
--- Order here is also the default order buttons are drawn in the footer
--- (the user can reorder and hide them from the gear-icon settings popup).
--- "kind" marks the few entries that aren't plain toggleable dictionary
--- actions: the dictionary-navigation arrows and the external-plugins group
--- each need special handling when the footer is actually built.
--- ACTION_VOCABULARY is "Save": see saveWord().
+-- Order here is also the default order buttons are drawn in the footer.
+-- "kind" marks the entries that are no text buttons: the arrows, and
+-- ACTION_EXTERNAL, the place where the buttons of other plugins go.
+-- ACTION_VOCABULARY is "Save": see saveWord(). For the names see nameActions().
 local ACTIONS = {
 	{ id = ACTION_NAV_PREV, kind = "nav_prev" },
 	{ id = ACTION_HIGHLIGHT },
@@ -278,22 +198,8 @@ for _, action in ipairs(ACTIONS) do
 	ACTION_BY_ID[action.id] = action
 end
 
--- Actions selectable for the small "Highlight / Add Note" style selection
--- menu (Card.SmallMenu). This is NOT a full duplicate of
--- ACTIONS/ACTION_BY_ID anymore: the small menu's candidate list
--- (getSmallMenuCandidateActions) is built from THREE sources --
---   1. The text buttons from ACTIONS (no `kind`), reusing the exact same
---      ids (ACTION_HIGHLIGHT, ACTION_WIKIPEDIA, ...) and the exact same
---      "Buttons shown in preview" visibility (isActionVisible) as the
---      footer, so there is only one place that decides whether e.g.
---      Translate is enabled at all -- not two drifting copies of it.
---   2. External buttons from other plugins ("Other plugins" /
---      getExternalActions), same "ext:" ids and same visibility rules as
---      the footer.
---   3. This SMALL_MENU_ACTIONS registry, which now only holds actions with
---      NO footer/preview equivalent: Add Note. This is the small menu's own
---      additional logic.
--- See runSmallMenuAction below for the matching dispatch of all three kinds.
+-- The small menu has the text buttons of the card, those of other plugins, and
+-- one of its own: Add Note.
 local SMALL_MENU_ACTION_ADD_NOTE = "sm_add_note"
 -- What the others were called up to version 6.1.1 (false: that version was the last to have them).
 local OLD_SMALL_MENU_IDS = {
@@ -305,52 +211,29 @@ local OLD_SMALL_MENU_IDS = {
 	sm_select_mode = false,
 	sm_extend_last = false,
 }
--- "label" is the descriptive text shown in the settings menu (where
--- there's room to be clear); "short_label" is what actually renders on
--- the small selection-menu button itself, kept deliberately short so it
--- never gets clipped even at a modest card width. Highlight/Wikipedia/
--- Translate/Search/Save-for-review are NOT listed here anymore -- they
--- come from ACTIONS via getSmallMenuCandidateActions instead, see the
--- comment above this registry.
-local SMALL_MENU_ACTIONS = {
-	{ id = SMALL_MENU_ACTION_ADD_NOTE },
-}
-
-local SMALL_MENU_ACTION_BY_ID = {}
-for _, action in ipairs(SMALL_MENU_ACTIONS) do
-	SMALL_MENU_ACTION_BY_ID[action.id] = action
-end
+local ADD_NOTE = { id = SMALL_MENU_ACTION_ADD_NOTE }
 
 -- Gives the actions their names, as the settings have them (label) and as they
 -- stand on the buttons (short_label). Also called when the language has changed.
 local function nameActions()
 	local names = {
-		[ACTION_NAV_PREV] = { _("Previous result"), _("Prev") },
+		[ACTION_NAV_PREV] = { _("Previous result"), "‹" },
 		[ACTION_HIGHLIGHT] = { _("Highlight"), _("Highlight") },
 		[ACTION_SEARCH_BOOK] = { _("Fulltext search"), _("Search") },
 		[ACTION_WIKIPEDIA] = { _("Wikipedia"), _("Wiki") },
 		[ACTION_VOCABULARY] = { _("Save for review"), _("Save") },
 		[ACTION_TRANSLATE] = { _("Translate"), _("Translate") },
-		[ACTION_EXTERNAL] = { _("Buttons from other plugins"), "+" },
-		[ACTION_NAV_NEXT] = { _("Next result"), _("Next") },
-		[SMALL_MENU_ACTION_ADD_NOTE] = { _("Add Note"), _("Note") },
+		[ACTION_NAV_NEXT] = { _("Next result"), "›" },
 	}
 	for id, name in pairs(names) do
-		local action = ACTION_BY_ID[id] or SMALL_MENU_ACTION_BY_ID[id]
-		action.label, action.short_label = name[1], name[2]
+		ACTION_BY_ID[id].label, ACTION_BY_ID[id].short_label = name[1], name[2]
 	end
+	ADD_NOTE.label, ADD_NOTE.short_label = _("Add Note"), _("Note")
 end
 nameActions()
 
--- The small menu can show at most 5 buttons at once; if the user enables
--- more than that in settings, they must also choose which 5 (and in what
--- order) actually show. Enforced strictly both in the settings menu (the
--- UI refuses to enable a 6th) and again when the Small Menu itself is
--- rendered (see showSmallMenu).
+-- The most that fit beside each other.
 local SMALL_MENU_MAX_BUTTONS = 5
--- Default ids reuse the real ACTIONS ids (ACTION_HIGHLIGHT, ACTION_VOCABULARY,
--- ...), exactly like every other small-menu candidate coming from ACTIONS --
--- see the comment above SMALL_MENU_ACTIONS.
 local SMALL_MENU_DEFAULT_BUTTONS = {
 	ACTION_HIGHLIGHT,
 	SMALL_MENU_ACTION_ADD_NOTE,
@@ -598,9 +481,7 @@ end
 function FloatingDictionary:addToMainMenu(menu_items)
 	if not (self.ui and self.ui.document) then
 		-- Docless (file browser) context: a much simpler menu than the full
-		-- reader one below -- just the two entries requested, both opening
-		-- the same Word Review screen (which, with no book open, only shows
-		-- the All/Mastered tabs -- see WordReview:showManageWordsScreen).
+		-- reader one below, with the entries that need no book.
 		--
 		-- text_func (not a static text string) so this label re-translates
 		-- live on every menu open, the same way the sub_item_table_func
@@ -609,7 +490,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 		-- whatever language was active the first time the menu was built,
 		-- even after switching languages from the settings menu.
 		menu_items.floatingdictionary = {
-			text = _("Floating Dictionary"), -- for plugins that build menus of their own and only look at this
+			text = _("Floating Dictionary"),
 			text_func = function() return _("Floating Dictionary") end,
 			sorting_hint = "setting",
 			sub_item_table = {
@@ -623,7 +504,6 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				{
 					text_func = function() return _("Check for updates") end,
 					keep_menu_open = true,
-					separator = true,
 					callback = function()
 						Updater.checkForUpdates()
 					end,
@@ -689,10 +569,10 @@ function FloatingDictionary:addToMainMenu(menu_items)
 			},
 			{
 				text_func = function() return _("Word Review") end,
-				separator = true,
 				sub_item_table_func = function()
 					return WordReview:genMenu(self)
 				end,
+				separator = true,
 			},
 			{
 				text_func = function() return _("About") end,
@@ -717,37 +597,19 @@ function FloatingDictionary:showAbout()
 	AboutPanel.show(table.concat(lines, "\n"))
 end
 
--- Settings menu, reorganized into logical groups -------------------------
---
--- The flat list of settings this plugin has accumulated over time is
--- regrouped here into a handful of named submenus (Appearance, Dictionary,
--- Context menu, Word Review) so a user can find any one setting without
--- scanning through everything else -- no settings were added, removed, or
--- had their behavior changed; only where they live in the menu changed.
--- "Enable Floating Dictionary" and "Word Review" are left at the top level
--- (see addToMainMenu above): the former is the plugin's master on/off
--- switch and the latter is already its own self-contained group (see
--- WordReview:genMenu), so neither benefits from being nested one level
--- deeper.
+-- Settings menu ---------------------------------------------------------------
 
--- Appearance: everything about how the popup/card itself looks -- preview
--- language, fonts, colors/borders, card size, popup style, the highlight
--- styles it absorbed from KOReader's own Highlights menu, and the card
--- transition animation toggle.
--- NOTE: The old "Display mode" entry (Personal / Minimal / Full / Language
--- learner) has been removed from this menu (and from the plugin entirely).
--- Popup style now governs Kindle layout (Dictionary-first tab row) and
--- visibility continues to be driven solely by "Buttons shown in preview".
+-- Appearance: the language, and how the card and the highlights look.
 function FloatingDictionary:genAppearanceMenu()
 	local items = {
 		{
 			text_func = function()
-				for _idx, lang in ipairs(L10n.AVAILABLE_LANGUAGES) do
-					if lang.code == L10n.getLanguage() then
+				local code = L10n.getLanguage()
+				for _i, lang in ipairs(L10n.AVAILABLE_LANGUAGES) do
+					if lang.code == code then
 						return T(_("Language: %1"), lang.name)
 					end
 				end
-				return _("Language")
 			end,
 			sub_item_table_func = function()
 				return self:genLanguageMenu()
@@ -768,12 +630,12 @@ function FloatingDictionary:genAppearanceMenu()
 		},
 		{
 			text_func = function()
-				for _idx, style in ipairs(Card.getStyles()) do
-					if style.id == self:getPopupStyle() then
+				local id = self:getPopupStyle()
+				for _i, style in ipairs(Card.getStyles()) do
+					if style.id == id then
 						return T(_("Popup style: %1"), style.text)
 					end
 				end
-				return _("Popup style")
 			end,
 			sub_item_table_func = function()
 				return self:genPopupStyleMenu()
@@ -785,28 +647,27 @@ function FloatingDictionary:genAppearanceMenu()
 					and _("Screen edge") or _("Near word")
 				return T(_("Popup position: %1"), label)
 			end,
-			sub_item_table = {
-				{
-					text = _("Near word (hug the selection)"),
-					radio = true,
-					checked_func = function()
-						return self:getPopupPositionMode() == POPUP_POSITION_NEAR_WORD
-					end,
-					callback = function()
-						self:setPopupPositionMode(POPUP_POSITION_NEAR_WORD)
-					end,
-				},
-				{
-					text = _("Screen edge (top/bottom, always)"),
-					radio = true,
-					checked_func = function()
-						return self:getPopupPositionMode() == POPUP_POSITION_SCREEN_EDGE
-					end,
-					callback = function()
-						self:setPopupPositionMode(POPUP_POSITION_SCREEN_EDGE)
-					end,
-				},
-			},
+			enabled_func = function() -- the Kindle style has only one place
+				return self:getPopupStyle() ~= Card.STYLE_KINDLE
+			end,
+			sub_item_table_func = function()
+				local function newRow(text, mode)
+					return {
+						text = text,
+						radio = true,
+						checked_func = function()
+							return self:getPopupPositionMode() == mode
+						end,
+						callback = function()
+							self:setPopupPositionMode(mode)
+						end,
+					}
+				end
+				return {
+					newRow(_("Near word (hug the selection)"), POPUP_POSITION_NEAR_WORD),
+					newRow(_("Screen edge (top/bottom, always)"), POPUP_POSITION_SCREEN_EDGE),
+				}
+			end,
 			separator = true,
 		},
 		{
@@ -870,14 +731,14 @@ function FloatingDictionary:genAppearanceMenu()
 	return items
 end
 
--- Dictionary: the lookup engine itself -- which installed dictionaries are
--- consulted and in what order, plus the FastDict fast-lookup toggle.
+-- Dictionary: which dictionary comes first, and FastDict.
 function FloatingDictionary:genDictionaryMenu()
 	return {
 		{
 			text = _("Dictionary order"),
-			sub_item_table_func = function()
-				return self:genDictionaryOrderMenu()
+			keep_menu_open = true,
+			callback = function()
+				self:arrangeDictionaries()
 			end,
 			separator = true,
 		},
@@ -895,18 +756,54 @@ function FloatingDictionary:genDictionaryMenu()
 	}
 end
 
--- Context menu: the small action menu shown on text selection -- which
--- buttons it offers, which of those show in the floating preview footer,
--- and whether other installed dictionary plugins may also add their own
--- buttons there.
+-- Context menu: the buttons of the card and of the small menu, and what
+-- happens when several words are selected.
 function FloatingDictionary:genContextMenuSettingsMenu()
 	return {
 		{
 			text = _("Buttons shown in preview"),
+			keep_menu_open = true,
+			callback = function()
+				self:getExternalActions(true)
+				self:arrangeActions(_("Buttons shown in preview"), function(action)
+					return action.kind ~= "external_button" or self:isShowExternalButtonsEnabled()
+				end)
+			end,
+		},
+		{
+			text = _("Button texts and icons"),
 			sub_item_table_func = function()
 				self:getExternalActions(true)
-				return self:genVisibleActionsMenu()
+				return self:genButtonLooksMenu()
 			end,
+		},
+		{
+			text = _("Other plugins"),
+			sub_item_table = {
+				{
+					text = _("Show buttons from other plugins"),
+					checked_func = function()
+						return self:isShowExternalButtonsEnabled()
+					end,
+					callback = function()
+						self:setShowExternalButtonsEnabled(not self:isShowExternalButtonsEnabled())
+					end,
+				},
+				{
+					text = _("Buttons from other plugins"),
+					enabled_func = function()
+						return self:isShowExternalButtonsEnabled()
+					end,
+					keep_menu_open = true,
+					callback = function()
+						self:getExternalActions(true)
+						self:arrangeActions(_("Buttons from other plugins"), function(action)
+							return action.kind == "external_button"
+						end)
+					end,
+				},
+			},
+			separator = true,
 		},
 		{
 			text = _("Enable small menu"),
@@ -916,33 +813,31 @@ function FloatingDictionary:genContextMenuSettingsMenu()
 			callback = function()
 				self:setSmallMenuEnabled(not self:isSmallMenuEnabled())
 			end,
-			help_text = _("Show the small Highlight / Add Note / Save for review menu next to a selection. This is independent from the floating dictionary card above: you can turn either one off on its own."),
+			help_text = _("A small row of buttons beside a word that you long-press in the book. It works with and without the card. For several words, KOReader shows its own menu instead, unless you have set it to do something else."),
 		},
 		{
 			text = _("Small menu buttons"),
-			sub_item_table_func = function()
-				self:getExternalActions(true)
-				return self:genSmallMenuButtonsMenu()
+			enabled_func = function()
+				return self:isSmallMenuEnabled()
 			end,
-			separator = true,
-		},
-		{
-			text = _("Other plugins"),
-			sub_item_table_func = function()
-				self:getExternalActions(true)
-				return self:genOtherPluginsMenu()
+			keep_menu_open = true,
+			callback = function()
+				self:arrangeSmallMenu()
 			end,
 			separator = true,
 		},
 		{
 			text = _("Smart Highlight"),
+			enabled_func = function() -- see patchHoldRelease()
+				return self:isPreviewEnabled()
+			end,
 			checked_func = function()
 				return self:isSmartHighlightEnabled()
 			end,
 			callback = function()
 				self:setSmartHighlightEnabled(not self:isSmartHighlightEnabled())
 			end,
-			help_text = _("Treat a 2+ word selection as a highlight instead of a dictionary lookup. The text is highlighted instantly with no popup, using your current highlight settings. Single words (including hyphenated ones like well-known) are unaffected. When this is off, multi-word selections follow KOReader's own \"long-press on text\" setting instead, exactly as if this plugin were not installed."),
+			help_text = _("When you drag your finger over two or more words, they are highlighted at once, with your current highlight settings and without a question. Hold the finger still at the end, and KOReader's own menu comes instead. In a language without spaces between words, only punctuation tells one word from the next."),
 		},
 	}
 end
@@ -964,33 +859,22 @@ function FloatingDictionary:setPreviewEnabled(enabled)
 	G_reader_settings:saveSetting(SETTING_ENABLED, self.enabled)
 end
 
--- Popup text size, chosen from the fixed POPUP_FONT_SIZES list in the
--- settings menu. Persisted so it's remembered across lookups and app
--- restarts. Only affects the word/meta/definition text (rendered via CSS)
--- and the footer buttons, which scale proportionally to it.
-function FloatingDictionary:getPopupFontSize()
-	local saved = G_reader_settings:readSetting(SETTING_POPUP_FONT_SIZE)
-	if type(saved) ~= "number" then
-		return POPUP_FONT_SIZE_DEFAULT
-	end
+-- The size for those who have not chosen one: the closest to the one that they have for KOReader's dictionary window.
+local function getDefaultFontSize()
+	local wanted = tonumber(G_reader_settings:readSetting("dict_font_size")) or Card.FONT_SIZE
+	local closest = POPUP_FONT_SIZES[1]
 	for _, size in ipairs(POPUP_FONT_SIZES) do
-		if size == saved then
-			return saved
+		if math.abs(size - wanted) <= math.abs(closest - wanted) then
+			closest = size
 		end
 	end
-	return POPUP_FONT_SIZE_DEFAULT
+	return closest
 end
 
-function FloatingDictionary:setPopupFontSize(size)
-	local valid = POPUP_FONT_SIZE_DEFAULT
-	for _, candidate in ipairs(POPUP_FONT_SIZES) do
-		if candidate == size then
-			valid = size
-			break
-		end
-	end
-	G_reader_settings:saveSetting(SETTING_POPUP_FONT_SIZE, valid)
-	return valid
+-- The size of the text on the card. The buttons grow with it.
+function FloatingDictionary:getPopupFontSize()
+	local saved = G_reader_settings:readSetting(SETTING_POPUP_FONT_SIZE)
+	return util.arrayContains(POPUP_FONT_SIZES, saved) and saved or getDefaultFontSize()
 end
 
 -- Card height, as a fraction of the screen height. Persisted so it's
@@ -1041,10 +925,7 @@ function FloatingDictionary:setPopupPositionMode(mode)
 	return mode
 end
 
-
--- they're remembered across lookups and app restarts. Applied to every
--- dictionary popup card (see getPopupBorderColor below for the darkness ->
--- color conversion).
+-- The border of the card, in pixels, and from 0.0 (white) to 1.0 (black).
 function FloatingDictionary:getPopupBorderThickness()
 	local saved = G_reader_settings:readSetting(SETTING_POPUP_BORDER_THICKNESS)
 	if type(saved) ~= "number" then
@@ -1085,67 +966,42 @@ function FloatingDictionary:getPopupBorderColor()
 end
 
 -- Language ------------------------------------------------------------------
--- Independent of KOReader's own system-language setting: this plugin reads
--- its own bundled .po files (see l10n.lua) and lets the user pick a UI
--- language for Floating Dictionary specifically. Selecting a language here
--- immediately closes and reopens the settings menu so every label already
--- on screen re-renders in the newly selected language right away.
+
 function FloatingDictionary:genLanguageMenu()
-	local items = {}
-	for _idx, lang in ipairs(L10n.AVAILABLE_LANGUAGES) do
-		table.insert(items, {
-			text = lang.name,
+	local function newRow(text, code)
+		return {
+			text = text,
 			radio = true,
 			checked_func = function()
-				return L10n.getLanguage() == lang.code
+				return L10n.getChosenLanguage() == code
 			end,
+			check_callback_updates_menu = true, -- there is nothing for KOReader to redraw
 			callback = function(touchmenu_instance)
-				L10n.setLanguage(lang.code)
+				L10n.setLanguage(code)
 				nameActions()
 				HighlightStyles.refreshNames()
-				if touchmenu_instance then
-					touchmenu_instance:closeMenu()
-				end
+				touchmenu_instance:closeMenu() -- it has texts in the old language
 			end,
-		})
+		}
+	end
+	local items = { newRow(_("Same as KOReader (default)")) }
+	for _i, lang in ipairs(L10n.AVAILABLE_LANGUAGES) do
+		table.insert(items, newRow(lang.name, lang.code))
 	end
 	return items
 end
-
--- NOTE: getDisplayMode / setDisplayMode / genDisplayModeMenu have been
--- removed entirely along with the whole "Display mode" feature. Footer
--- visibility is now driven solely by isActionVisible()/isShowExternalButtonsEnabled().
 
 -- Popup style -------------------------------------------------------------
 
 function FloatingDictionary:getPopupStyle()
 	local saved = G_reader_settings:readSetting("floatingdictionary_popup_style")
-	for _idx, style in ipairs(Card.getStyles()) do
-		if style.id == saved then
-			return saved
-		end
-	end
-	return Card.STYLE_DEFAULT
-end
-
-function FloatingDictionary:setPopupStyle(style_id)
-	local valid = false
-	for _idx, style in ipairs(Card.getStyles()) do
-		if style.id == style_id then
-			valid = true
-			break
-		end
-	end
-	if not valid then
-		style_id = Card.STYLE_DEFAULT
-	end
-	G_reader_settings:saveSetting("floatingdictionary_popup_style", style_id)
+	return Card.hasStyle(saved) and saved or Card.STYLE_DEFAULT
 end
 
 -- The styles of the card. A new choice shows on the next card.
 function FloatingDictionary:genPopupStyleMenu()
 	local items = {}
-	for _idx, style in ipairs(Card.getStyles()) do
+	for _i, style in ipairs(Card.getStyles()) do
 		table.insert(items, {
 			text = style.text,
 			radio = true,
@@ -1153,7 +1009,7 @@ function FloatingDictionary:genPopupStyleMenu()
 				return self:getPopupStyle() == style.id
 			end,
 			callback = function()
-				self:setPopupStyle(style.id)
+				G_reader_settings:saveSetting("floatingdictionary_popup_style", style.id)
 			end,
 		})
 	end
@@ -1246,194 +1102,96 @@ function FloatingDictionary:genFontFamilyMenu()
 	return items
 end
 
--- Card height dialog -------------------------------------------------------
--- Small numeric input box (the same kind of widget KOReader itself uses for
--- things like font size or margins) where the user types any percentage of
--- the screen height they want the card to use, instead of picking from a
--- fixed list of presets. Lets the user fit the card to small screens (e.g.
--- 6" readers) or large ones (10"+ tablets) with a value of their choosing.
-function FloatingDictionary:showCardHeightDialog(touchmenu_instance)
-	local min_percent = math.floor(CARD_HEIGHT_RATIO_MIN * 100 + 0.5)
-	local max_percent = math.floor(CARD_HEIGHT_RATIO_MAX * 100 + 0.5)
-	local current_percent = math.floor(self:getCardHeightRatio() * 100 + 0.5)
-
-	-- "dialog" is declared as its own local first, then assigned to the
-	-- InputDialog instance. The button callbacks below reference "dialog"
-	-- to close it -- they must close over *this* local, not over a global.
-	-- Writing `local dialog = InputDialog:new{ ... uses dialog ... }` as a
-	-- single statement is the classic bug here: the right-hand side is
-	-- evaluated before the new local "dialog" comes into scope, so the
-	-- callbacks would instead capture an unrelated (nil) global. The dialog
-	-- would still open normally, but pressing any button would then call
-	-- UIManager:close(nil), which errors inside the UI event loop and
-	-- crashes KOReader back to the firmware -- exactly the symptom this is
-	-- fixing.
-	local dialog
-	dialog = InputDialog:new{
-		title = _("Card height"),
-		description = T(
-			_("Percentage of the screen height used by the dictionary card (%1-%2)."),
-			min_percent, max_percent
-		),
-		input = tostring(current_percent),
-		input_type = "number",
-		input_hint = T(_("%1 - %2"), min_percent, max_percent),
-		buttons = {
-			{
-				{
-					text = _("Cancel"),
-					id = "close",
-					callback = function()
-						UIManager:close(dialog)
-					end,
-				},
-				{
-					text = _("Save"),
-					is_enter_default = true,
-					callback = function()
-						local input_text = dialog:getInputText()
-						local value = input_text and tonumber(input_text)
-						if not value then
-							UIManager:show(Notification:new{
-								text = _("Please enter a valid number."),
-							})
-							return
-						end
-						local clamped_percent = math.max(min_percent, math.min(max_percent, value))
-						self:setCardHeightRatio(clamped_percent / 100)
-						UIManager:close(dialog)
-						if touchmenu_instance then
-							touchmenu_instance:updateItems()
-						end
-					end,
-				},
-			},
-		},
-	}
-	UIManager:show(dialog)
-	dialog:onShowKeyboard()
-end
-
--- Popup font size dialog ------------------------------------------------------
--- Same SpinWidget-based picker (increment/decrement + confirm) used below for
--- "Popup border thickness", for visual/interaction consistency. Uses
--- SpinWidget's value_table/value_index mode (the same mechanism KOReader's
--- own menus use for picking among a fixed list of values) so only the sizes
--- in POPUP_FONT_SIZES are ever selectable, instead of a continuous range.
--- Applied to every dictionary popup (read fresh each time a popup is built
--- via getPopupFontSize, so the new value takes effect immediately on the
--- very next popup shown -- no restart needed) and persisted so it's
--- remembered across app restarts.
-function FloatingDictionary:showPopupFontSizeDialog(touchmenu_instance)
-	local current_size = self:getPopupFontSize()
-	local current_index = 1
-	for i, size in ipairs(POPUP_FONT_SIZES) do
-		if size == current_size then
-			current_index = i
-			break
-		end
+-- Asks for a number in KOReader's dialog for that. fields: see SpinWidget; default_value offers a way back to it.
+-- save: function(value)
+local function askForNumber(touchmenu_instance, fields, save)
+	fields.cancel_text, fields.ok_text = _("Close"), _("Set")
+	fields.precision = "%d"
+	fields.callback = function(spin)
+		save(spin.value)
+		touchmenu_instance:updateItems()
 	end
-
-	UIManager:show(SpinWidget:new{
-		title_text = _("Popup font size"),
-		info_text = _("Font size for the word/definition text in every dictionary popup."),
-		value_table = POPUP_FONT_SIZES,
-		value_index = current_index,
-		value_step = 1,
-		value_hold_step = 2,
-		cancel_text = _("Close"),
-		ok_text = _("Set"),
-		callback = function(spin)
-			self:setPopupFontSize(spin.value)
-			if touchmenu_instance then
-				touchmenu_instance:updateItems()
-			end
-		end,
-	})
+	UIManager:show(SpinWidget:new(fields))
 end
 
--- Popup border dialogs -------------------------------------------------------
--- Same SpinWidget-based picker (increment/decrement + confirm) KOReader's
--- own "Gray highlight opacity" setting uses, reused here for consistency
--- with the rest of the KOReader UI. Applies to every dictionary popup card
--- (see getPopupBorderColor/getPopupBorderThickness, read fresh each time a
--- popup is built, so the new value takes effect immediately on the very
--- next popup shown -- no restart needed).
+function FloatingDictionary:showCardHeightDialog(touchmenu_instance)
+	askForNumber(touchmenu_instance, {
+		title_text = _("Card height"),
+		info_text = _("The most that the card may take of the height of the screen. It is only as high as its text needs, and as the room beside the word allows."),
+		value = math.floor(self:getCardHeightRatio() * 100 + 0.5),
+		value_min = CARD_HEIGHT_RATIO_MIN * 100,
+		value_max = CARD_HEIGHT_RATIO_MAX * 100,
+		value_hold_step = 5,
+		default_value = PANEL_MAX_HEIGHT_RATIO * 100,
+		unit = "%",
+	}, function(percent)
+		self:setCardHeightRatio(percent / 100)
+	end)
+end
+
+function FloatingDictionary:showPopupFontSizeDialog(touchmenu_instance)
+	askForNumber(touchmenu_instance, {
+		title_text = _("Popup font size"),
+		info_text = _("The size of the text on the card. Without a choice of yours, it follows the size that is set for KOReader's dictionary window."),
+		value_table = POPUP_FONT_SIZES,
+		value_index = util.arrayContains(POPUP_FONT_SIZES, self:getPopupFontSize()),
+		value_hold_step = 2,
+		default_value = util.arrayContains(POPUP_FONT_SIZES, getDefaultFontSize()),
+	}, function(size)
+		if size == getDefaultFontSize() then
+			G_reader_settings:delSetting(SETTING_POPUP_FONT_SIZE)
+		else
+			G_reader_settings:saveSetting(SETTING_POPUP_FONT_SIZE, size)
+		end
+	end)
+end
+
 function FloatingDictionary:showPopupBorderThicknessDialog(touchmenu_instance)
-	UIManager:show(SpinWidget:new{
+	askForNumber(touchmenu_instance, {
 		title_text = _("Popup border thickness"),
-		info_text = T(
-			_("Border thickness, in pixels, for every dictionary popup (%1-%2)."),
-			POPUP_BORDER_THICKNESS_MIN, POPUP_BORDER_THICKNESS_MAX
-		),
+		info_text = _("The thickness of the border around the card, in pixels."),
 		value = self:getPopupBorderThickness(),
 		value_min = POPUP_BORDER_THICKNESS_MIN,
 		value_max = POPUP_BORDER_THICKNESS_MAX,
-		value_step = 1,
 		value_hold_step = 2,
-		cancel_text = _("Close"),
-		ok_text = _("Set"),
-		callback = function(spin)
-			self:setPopupBorderThickness(spin.value)
-			if touchmenu_instance then
-				touchmenu_instance:updateItems()
-			end
-		end,
-	})
+		default_value = POPUP_BORDER_THICKNESS_DEFAULT,
+	}, function(thickness)
+		self:setPopupBorderThickness(thickness)
+	end)
 end
 
 function FloatingDictionary:showPopupBorderDarknessDialog(touchmenu_instance)
-	UIManager:show(SpinWidget:new{
+	askForNumber(touchmenu_instance, {
 		title_text = _("Popup border darkness"),
-		info_text = _("Border darkness for every dictionary popup, from 0 (white/invisible) to 1 (solid black)."),
-		value = self:getPopupBorderDarkness(),
-		value_min = POPUP_BORDER_DARKNESS_MIN,
-		value_max = POPUP_BORDER_DARKNESS_MAX,
-		value_step = POPUP_BORDER_DARKNESS_STEP,
-		value_hold_step = POPUP_BORDER_DARKNESS_STEP * 2,
-		precision = "%.1f",
-		cancel_text = _("Close"),
-		ok_text = _("Set"),
-		callback = function(spin)
-			self:setPopupBorderDarkness(spin.value)
-			if touchmenu_instance then
-				touchmenu_instance:updateItems()
-			end
-		end,
-	})
+		info_text = _("The colour of the border around the card, from 0 % (white) to 100 % (black)."),
+		value = math.floor(self:getPopupBorderDarkness() * 100 + 0.5),
+		value_min = 0,
+		value_max = 100,
+		value_step = 10,
+		value_hold_step = 20,
+		default_value = POPUP_BORDER_DARKNESS_DEFAULT * 100,
+		unit = "%",
+	}, function(percent)
+		self:setPopupBorderDarkness(percent / 100)
+	end)
 end
 
-function FloatingDictionary:getVisibleActionsSetting()
-	local saved = G_reader_settings:readSetting(SETTING_VISIBLE_ACTIONS)
-	if type(saved) ~= "table" then
-		saved = {}
-	end
-	return saved
-end
-
+-- Whether the reader wants the button of an action on the card. The buttons of other plugins also have a common switch,
+-- see isShowExternalButtonsEnabled().
 function FloatingDictionary:isActionVisible(action_id)
-	if action_id == ACTION_EXTERNAL then
-		return self:isShowExternalButtonsEnabled()
-	end
-	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
+	if FloatingDictionary.isExternalActionId(action_id) then
 		return self:isExternalButtonVisible(action_id:sub(5))
 	end
-	local saved = self:getVisibleActionsSetting()
-	if saved[action_id] == nil then
-		return true -- shown by default
-	end
-	return saved[action_id] and true or false
+	local saved = G_reader_settings:readSetting(SETTING_VISIBLE_ACTIONS)
+	return type(saved) ~= "table" or saved[action_id] ~= false
 end
 
 function FloatingDictionary:setActionVisible(action_id, visible)
-	if action_id == ACTION_EXTERNAL then
-		self:setShowExternalButtonsEnabled(visible)
-		return
-	end
-	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
+	if FloatingDictionary.isExternalActionId(action_id) then
 		return self:setExternalButtonVisible(action_id:sub(5), visible)
 	end
-	local saved = self:getVisibleActionsSetting()
+	local saved = G_reader_settings:readSetting(SETTING_VISIBLE_ACTIONS)
+	saved = type(saved) == "table" and saved or {}
 	saved[action_id] = visible and true or false
 	G_reader_settings:saveSetting(SETTING_VISIBLE_ACTIONS, saved)
 end
@@ -1462,9 +1220,8 @@ function FloatingDictionary:addExternalActions(buttons)
 	end
 end
 
--- Button Text for the small menu ONLY. Deliberately its own setting, separate
--- from the "Buttons shown in preview" custom labels, so renaming a button in
--- one place never changes the other.
+-- The reader's own text for a button of another plugin in the small menu. It has
+-- a setting of its own: the text for the card does not change with it.
 function FloatingDictionary:getSmallMenuCustomLabel(action_id)
 	local saved = G_reader_settings:readSetting("floatingdictionary_small_menu_custom_labels")
 	local label = type(saved) == "table" and saved[action_id] or nil
@@ -1493,25 +1250,10 @@ function FloatingDictionary:setSmallMenuCustomLabel(action_id, new_label)
 end
 
 function FloatingDictionary:getActionById(action_id)
-	local action = ACTION_BY_ID[action_id]
-	if action then
-		return action
-	end
 	if FloatingDictionary.isExternalActionId(action_id) then
 		return self:getExternalActions()[action_id]
 	end
-	-- Small selection-menu actions (ids "sm_*") live in their own registry
-	-- (SMALL_MENU_ACTION_BY_ID), separate from the footer's ACTION_BY_ID --
-	-- see the comment above SMALL_MENU_ACTIONS. Without this branch, every
-	-- caller that resolves a small-menu id through this same function
-	-- (showSmallMenu, genSmallMenuButtonsMenu, ...) always got nil back for
-	-- "sm_*" ids, which made showSmallMenu build zero actions and refuse to
-	-- show the small menu at all, regardless of the user's settings.
-	local small_menu_action = SMALL_MENU_ACTION_BY_ID[action_id]
-	if small_menu_action then
-		return small_menu_action
-	end
-	return nil
+	return ACTION_BY_ID[action_id] or action_id == SMALL_MENU_ACTION_ADD_NOTE and ADD_NOTE or nil
 end
 
 -- Persisted footer button order. Falls back to the default ACTIONS order,
@@ -1570,10 +1312,6 @@ function FloatingDictionary:getActionOrderSetting()
 	return order
 end
 
-function FloatingDictionary:setActionOrderSetting(order)
-	G_reader_settings:saveSetting(SETTING_ACTIONS_ORDER, order)
-end
-
 -- ACTIONS reordered per the persisted user order (all actions, regardless
 -- of visibility; getVisibleActions filters that afterwards).
 function FloatingDictionary:getOrderedActions()
@@ -1588,53 +1326,38 @@ function FloatingDictionary:getOrderedActions()
 	return ordered
 end
 
+-- Lets the reader choose buttons of the card and put them in order: those for which wants(action) is true.
+function FloatingDictionary:arrangeActions(title, wants)
+	local items = {}
+	for _, action in ipairs(self:getOrderedActions()) do
+		if wants(action) then
+			table.insert(items, { id = action.id, text = action.label, is_ticked = self:isActionVisible(action.id) })
+		end
+	end
+	if #items == 0 then -- only those of other plugins can be missing
+		return UIManager:show(InfoMessage:new({ text = _("No other dictionary plugins detected.") }))
+	end
+	Arrange.show({
+		title = title,
+		items = items,
+		save = function(ids, ticked)
+			G_reader_settings:saveSetting(SETTING_ACTIONS_ORDER, Arrange.merge(self:getActionOrderSetting(), ids))
+			for _, id in ipairs(ids) do
+				local is_wanted = ticked[id] == true
+				if is_wanted ~= self:isActionVisible(id) then
+					self:setActionVisible(id, is_wanted)
+				end
+			end
+		end,
+	})
+end
+
 function FloatingDictionary.isExternalActionId(id)
 	return type(id) == "string" and id:sub(1, 4) == "ext:"
 end
 
--- Swaps action_id with its neighbor in the given direction (-1 = up/earlier,
--- 1 = down/later) and persists the new order. No-op at either end of the list.
---
--- only_ids (optional set of action ids): when given, the button hops over the
--- nearest neighbor *that is in the set*, skipping entries the calling menu
--- doesn't list (e.g. other-plugin buttons in "Buttons shown in preview"), so
--- a tap always produces a visible change there. Without it, behaves exactly
--- as before (plain swap with the immediate neighbor).
-function FloatingDictionary:moveAction(action_id, direction, only_ids)
-	local order = self:getActionOrderSetting()
-
-	local current_pos
-	for pos, id in ipairs(order) do
-		if id == action_id then
-			current_pos = pos
-			break
-		end
-	end
-	if not current_pos then
-		return
-	end
-
-	local target_pos = current_pos + direction
-	if only_ids then
-		while target_pos >= 1 and target_pos <= #order and not only_ids[order[target_pos]] do
-			target_pos = target_pos + direction
-		end
-	end
-	if target_pos < 1 or target_pos > #order then
-		return
-	end
-
-	if only_ids and math.abs(target_pos - current_pos) > 1 then
-		-- Hop over unlisted entries without disturbing their own order.
-		table.remove(order, current_pos)
-		table.insert(order, target_pos, action_id)
-	else
-		order[current_pos], order[target_pos] = order[target_pos], order[current_pos]
-	end
-	self:setActionOrderSetting(order)
-end
-
 -- Small selection menu buttons ------------------------------------------------
+
 -- Gives a choice of buttons that was saved by version 6.1.1 or older the names that they have now.
 function FloatingDictionary:renameSmallMenuButtons()
 	local saved = G_reader_settings:readSetting(SETTING_SMALL_MENU_BUTTONS)
@@ -1651,457 +1374,71 @@ function FloatingDictionary:renameSmallMenuButtons()
 	end
 end
 
--- Which SMALL_MENU_ACTIONS entries the small "Highlight / Add Note" style
--- menu shows, and in what order -- capped at SMALL_MENU_MAX_BUTTONS (5).
--- Falls back to SMALL_MENU_DEFAULT_BUTTONS the first time (nothing saved yet)
--- and, same as getActionOrderSetting above, silently drops any id no longer
--- recognised and any id beyond the cap, so a saved setting can never produce
--- more buttons than the menu is allowed to show.
+-- The buttons of the small menu that there are at the moment, in their order.
+-- As long as the reader has not chosen any, they are the usual ones.
 function FloatingDictionary:getSmallMenuButtonIds()
 	self:renameSmallMenuButtons()
 	local saved = G_reader_settings:readSetting(SETTING_SMALL_MENU_BUTTONS)
-	local order = {}
-	local seen = {}
-	if type(saved) == "table" then
-		for _, id in ipairs(saved) do
-			if self:getActionById(id) and not seen[id] and #order < SMALL_MENU_MAX_BUTTONS then
-				seen[id] = true
-				table.insert(order, id)
-			end
+	local ids, seen = {}, {}
+	for _, id in ipairs(type(saved) == "table" and saved or SMALL_MENU_DEFAULT_BUTTONS) do
+		local action = not seen[id] and self:getActionById(id)
+		seen[id] = true
+		if action and #ids < SMALL_MENU_MAX_BUTTONS
+			and (action.kind ~= "external_button" or self:isShowExternalButtonsEnabled()) then
+			table.insert(ids, id)
 		end
 	end
-
-	if type(saved) ~= "table" then -- an empty list is the reader's choice
-		for _, id in ipairs(SMALL_MENU_DEFAULT_BUTTONS) do
-			if #order >= SMALL_MENU_MAX_BUTTONS then
-				break
-			end
-			if self:getActionById(id) and not seen[id] then
-				seen[id] = true
-				table.insert(order, id)
-			end
-		end
-	end
-
-	-- Hard cap: never return more than SMALL_MENU_MAX_BUTTONS, regardless of
-	-- what's saved or how many sources contribute.
-	while #order > SMALL_MENU_MAX_BUTTONS do
-		table.remove(order)
-	end
-
-	return order
+	return ids
 end
 
--- A button of another plugin that is not there at the moment keeps its place:
--- it is only offered for certain words, or that plugin is switched off.
-function FloatingDictionary:setSmallMenuButtonIds(order)
-	local saved = G_reader_settings:readSetting(SETTING_SMALL_MENU_BUTTONS)
-	for pos, id in ipairs(type(saved) == "table" and saved or {}) do
-		if not self:getActionById(id) then
-			table.insert(order, math.min(pos, #order + 1), id)
+-- Lets the reader choose the buttons of the small menu and put them in order.
+function FloatingDictionary:arrangeSmallMenu()
+	local items, is_listed = {}, {}
+	local function add(action, is_ticked)
+		if not is_listed[action.id] then
+			is_listed[action.id] = true
+			table.insert(items, { id = action.id, text = action.label, is_ticked = is_ticked })
 		end
 	end
-	G_reader_settings:saveSetting(SETTING_SMALL_MENU_BUTTONS, order)
-end
-
-function FloatingDictionary:isSmallMenuButtonEnabled(action_id)
+	local external_actions = self:getExternalActions(true)
 	for _, id in ipairs(self:getSmallMenuButtonIds()) do
-		if id == action_id then
-			return true
+		add(self:getActionById(id), true)
+	end
+	for _, action in ipairs(ACTIONS) do
+		if not action.kind then
+			add(action, false)
 		end
 	end
-	return false
-end
-
--- Enables/disables one action, appending newly-enabled ones to the end of
--- the current order. Refuses to enable a button beyond SMALL_MENU_MAX_BUTTONS
--- (returns false plus a user-facing message) rather than silently dropping
--- one of the existing ones -- the user must free up a slot first.
-function FloatingDictionary:toggleSmallMenuButton(action_id)
-	local order = self:getSmallMenuButtonIds()
-
-	for pos, id in ipairs(order) do
-		if id == action_id then
-			table.remove(order, pos)
-			self:setSmallMenuButtonIds(order)
-			return true
-		end
+	add(ADD_NOTE, false)
+	for _, action in ipairs(self:isShowExternalButtonsEnabled() and external_actions or {}) do
+		add(action, false)
 	end
 
-	if #order >= SMALL_MENU_MAX_BUTTONS then
-		return false, T(_("Maximum of %1 buttons. Remove one first."), SMALL_MENU_MAX_BUTTONS)
-	end
-
-	table.insert(order, action_id)
-	self:setSmallMenuButtonIds(order)
-	return true
-end
-
-function FloatingDictionary:moveSmallMenuButton(action_id, direction)
-	local order = self:getSmallMenuButtonIds()
-
-	local current_pos
-	for pos, id in ipairs(order) do
-		if id == action_id then
-			current_pos = pos
-			break
-		end
-	end
-	if not current_pos then
-		return
-	end
-
-	local target_pos = current_pos + direction
-	if target_pos < 1 or target_pos > #order then
-		return
-	end
-
-	order[current_pos], order[target_pos] = order[target_pos], order[current_pos]
-	self:setSmallMenuButtonIds(order)
-end
-
--- An explanation above a list. It is longer than a row of KOReader's menu, so a
--- long-press shows all of it.
-function FloatingDictionary.newHint(text)
-	return { text = text, help_text = text, enabled = false, separator = true }
-end
-
--- Settings submenu for the small selection menu: a checkbox row per
--- candidate action (toggle show/hide, capped at SMALL_MENU_MAX_BUTTONS) plus,
--- for every currently-enabled one, a small "Move up / Move down / Remove"
--- submenu to set its order -- mirrors the existing "Buttons shown in preview"
--- UX (genVisibleActionsMenu) but simplified, since there's no icon config and
--- no unlimited footer to manage here, only up to 5 plain-text buttons.
---
--- Candidate list is built by combining THREE sources (see issue #7/#8):
---   1. The plain text buttons from ACTIONS (no `kind`) -- the exact same
---      entries "Buttons shown in preview" governs, reusing their ids.
---   2. The small menu's own SMALL_MENU_ACTIONS (Add Note), which has no
---      footer equivalent. It is listed together with the text buttons
---      (no separate heading of its own).
---   3. Every button registered by other dictionary plugins, via the exact
---      same source "Other plugins" (getExternalActions) already uses --
---      no second parallel detection path.
--- Candidates are labelled by source so the user can tell at a glance which
--- is which, and no id is ever listed twice even if it appears in more than
--- one source (deduplication is by id).
-function FloatingDictionary:genSmallMenuButtonsMenu()
-	local items = {
-		-- KOReader rebuilds the list with this on coming back from a button's
-		-- own sub-menu, where it can be moved or removed.
-		needs_refresh = true,
-		refresh_func = function()
-			return self:genSmallMenuButtonsMenu()
-		end,
-	}
-
-	table.insert(items, FloatingDictionary.newHint(
-		T(_("Choose up to %1 buttons for the small selection menu, and set their order."), SMALL_MENU_MAX_BUTTONS)))
-
-	-- Built every time the menu is shown, so newly installed plugin buttons
-	-- or changed visibility are picked up without a restart.
-	local function build_candidates()
-		local candidates = {}
-		local seen = {}
-
-		for __, action in ipairs(ACTIONS) do
-			if not action.kind and not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Text buttons"),
-				})
-			end
-		end
-
-		for __, action in ipairs(SMALL_MENU_ACTIONS) do
-			if not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Text buttons"),
-				})
-			end
-		end
-
-		for __, action in ipairs(self:getExternalActions()) do
-			if not seen[action.id] then
-				seen[action.id] = true
-				table.insert(candidates, {
-					id = action.id, label = action.label, source = _("Other plugins"),
-					external = true,
-				})
-			end
-		end
-
-		return candidates
-	end
-
-	local enabled_order = self:getSmallMenuButtonIds()
-	for pos, action_id in ipairs(enabled_order) do
-		local action = self:getActionById(action_id)
-		table.insert(items, {
-			text_func = function()
-				return T("%1. %2", pos, action and action.label or action_id)
-			end,
-			keep_menu_open = true,
-			sub_item_table_func = function()
-				local current_order = self:getSmallMenuButtonIds()
-				local current_pos
-				for p, id in ipairs(current_order) do
-					if id == action_id then
-						current_pos = p
-						break
-					end
+	Arrange.show({
+		title = T(_("Small menu: up to %1 buttons"), SMALL_MENU_MAX_BUTTONS),
+		items = items,
+		max = SMALL_MENU_MAX_BUTTONS,
+		save = function(ids, ticked)
+			local chosen = {}
+			for _, id in ipairs(ids) do
+				if ticked[id] then
+					table.insert(chosen, id)
 				end
-				return {
-					{
-						text = _("Move up"),
-						enabled_func = function()
-							return current_pos and current_pos > 1
-						end,
-						keep_menu_open = true,
-						callback = function(touchmenu_instance)
-							self:moveSmallMenuButton(action_id, -1)
-							touchmenu_instance:backToUpperMenu()
-						end,
-					},
-					{
-						text = _("Move down"),
-						enabled_func = function()
-							return current_pos and current_pos < #current_order
-						end,
-						keep_menu_open = true,
-						callback = function(touchmenu_instance)
-							self:moveSmallMenuButton(action_id, 1)
-							touchmenu_instance:backToUpperMenu()
-						end,
-					},
-					{
-						text = _("Remove from small menu"),
-						keep_menu_open = true,
-						callback = function(touchmenu_instance)
-							self:toggleSmallMenuButton(action_id)
-							touchmenu_instance:backToUpperMenu()
-						end,
-					},
-				}
-			end,
-		})
-	end
-
-	table.insert(items, {
-		text = _("Available buttons"),
-		enabled = false,
-		separator = true,
-	})
-
-	local current_source = nil
-	for __, candidate in ipairs(build_candidates()) do
-		-- Only "Other plugins" gets a heading; the plain text buttons are
-		-- listed directly, without any title of their own.
-		if candidate.source ~= current_source then
-			current_source = candidate.source
-			if candidate.external then
-				table.insert(items, {
-					text = candidate.source,
-					enabled = false,
-				})
 			end
-		end
-		table.insert(items, {
-			text = candidate.label,
-			checked_func = function()
-				return self:isSmallMenuButtonEnabled(candidate.id)
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				local ok, err = self:toggleSmallMenuButton(candidate.id)
-				if not ok and err then
-					self:notify(err)
+			-- A button that is not on the list is switched off, or only there for certain words.
+			local saved, kept = G_reader_settings:readSetting(SETTING_SMALL_MENU_BUTTONS), {}
+			for _, id in ipairs(type(saved) == "table" and saved or {}) do
+				if ticked[id] or not is_listed[id] then
+					table.insert(kept, id)
 				end
-				if touchmenu_instance then
-					touchmenu_instance.item_table = self:genSmallMenuButtonsMenu()
-					touchmenu_instance:updateItems()
-				end
-			end,
-		})
-
-		-- Every button coming from another plugin gets its own Button Text
-		-- right under it: the text rendered on that button in the small menu
-		-- (and wherever else the button shows a text label). Purely visual --
-		-- the button's id/key and the action it runs are never touched.
-		if candidate.external then
-			table.insert(items, {
-				text_func = function()
-					local custom = self:getSmallMenuCustomLabel(candidate.id)
-					return T(_("    Button Text: %1"), custom or candidate.label)
-				end,
-				keep_menu_open = true,
-				callback = function(touchmenu_instance)
-					self:showActionCustomLabelDialog(candidate.id, touchmenu_instance, self.genSmallMenuButtonsMenu, {
-						description = _("Text shown on this button. Leave blank to use the plugin's own name."),
-						input_hint = candidate.label,
-						get = function(id) return self:getSmallMenuCustomLabel(id) end,
-						set = function(id, text) self:setSmallMenuCustomLabel(id, text) end,
-					})
-				end,
-			})
-		end
-	end
-
-	return items
+			end
+			G_reader_settings:saveSetting(SETTING_SMALL_MENU_BUTTONS, Arrange.merge(kept, chosen))
+		end,
+	})
 end
 
--- "Other plugins" submenu -----------------------------------------------------
--- Buttons registered by other installed dictionary plugins (e.g. Wikipedia,
--- Assistant), listed by name with a master on/off switch above them. Styled
--- like "Small menu buttons" above: each entry shows its position and current
--- shown/hidden state, and tapping it opens a small sub-menu with Move up /
--- Move down / Show-Hide. Reuses the same moveAction / isActionVisible /
--- setActionVisible plumbing as the main "Buttons shown in preview" menu, just
--- filtered down to only the "ext:" (other-plugin) action ids.
-function FloatingDictionary:genOtherPluginsMenu()
-	local items = {}
-
-	table.insert(items, {
-		text = _("Show buttons from other plugins"),
-		checked_func = function()
-			return self:isShowExternalButtonsEnabled()
-		end,
-		callback = function()
-			self:setShowExternalButtonsEnabled(not self:isShowExternalButtonsEnabled())
-		end,
-		separator = true,
-	})
-
-	local orderable = {}
-	-- Their places on the card, where they can stand between its own buttons. "Move up" and "Move down" take a button past
-	-- one of those at each tap, but not past those of the card's own that are hidden: that would show nowhere.
-	local places, count = {}, 0
-	for _, action in ipairs(self:getOrderedActions()) do
-		local is_from_plugin = action.kind == "external_button"
-		if is_from_plugin then
-			table.insert(orderable, action)
-		end
-		if is_from_plugin or self:isActionVisible(action.id) then
-			count = count + 1
-			places[action.id] = count
-		end
-	end
-
-	if #orderable == 0 then
-		table.insert(items, FloatingDictionary.newHint(_("No other dictionary plugins detected.")))
-		return items
-	end
-
-	self._other_plugin_selected = self._other_plugin_selected or orderable[1].id
-	local selected_still_present = false
-	for _, action in ipairs(orderable) do
-		if action.id == self._other_plugin_selected then
-			selected_still_present = true
-			break
-		end
-	end
-	if not selected_still_present then
-		self._other_plugin_selected = orderable[1].id
-	end
-
-	local function refresh(touchmenu_instance)
-		if not touchmenu_instance then
-			return
-		end
-		touchmenu_instance.item_table = self:genOtherPluginsMenu()
-		touchmenu_instance:updateItems()
-	end
-
-	table.insert(items, FloatingDictionary.newHint(
-		_("Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it.")))
-
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			return T(_("Move up: %1"), action and action.label or self._other_plugin_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveAction(self._other_plugin_selected, -1, places)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			return T(_("Move down: %1"), action and action.label or self._other_plugin_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveAction(self._other_plugin_selected, 1, places)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			local visible = self:isActionVisible(self._other_plugin_selected)
-			return T(visible and _("Hide: %1") or _("Show: %1"), action and action.label or self._other_plugin_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:setActionVisible(self._other_plugin_selected, not self:isActionVisible(self._other_plugin_selected))
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			local custom = self:getActionCustomLabel(self._other_plugin_selected)
-			local current = custom or action and (action.short_label or action.label) or "?"
-			return T(_("Button text: %1 (currently \"%2\")"),
-				action and action.label or self._other_plugin_selected, current)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:showActionCustomLabelDialog(self._other_plugin_selected, touchmenu_instance, self.genOtherPluginsMenu)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._other_plugin_selected)
-			local icon_path = self:getActionCustomIcon(self._other_plugin_selected)
-			local current = icon_path and icon_path:match("([^/]+)$") or _("none")
-			return T(_("Button icon: %1 (currently: %2)"),
-				action and action.label or self._other_plugin_selected, current)
-		end,
-		separator = true,
-		keep_menu_open = true,
-		sub_item_table_func = function()
-			return self:genActionCustomIconMenu(self._other_plugin_selected)
-		end,
-	})
-
-	for __, action in ipairs(orderable) do
-		local action_id = action.id
-		table.insert(items, {
-			text_func = function()
-				local visibility = self:isActionVisible(action_id) and _("shown") or _("hidden")
-				return T("%1. %2 (%3)", places[action_id], action.label, visibility)
-			end,
-			radio = true,
-			checked_func = function()
-				return self._other_plugin_selected == action_id
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				self._other_plugin_selected = action_id
-				refresh(touchmenu_instance)
-			end,
-		})
-	end
-
-	return items
-end
-
--- The reader's own text for a button ("Buttons shown in preview" > "Button text"),
--- kept as { action_id = text }. Without one, the button shows the name of its action.
+-- The reader's own text for a button of the card, kept as { action_id = text }.
+-- Without one, the button shows the name of its action.
 function FloatingDictionary:getActionCustomLabelsSetting()
 	local saved = G_reader_settings:readSetting(SETTING_ACTION_CUSTOM_LABELS)
 	if type(saved) ~= "table" then
@@ -2259,59 +1596,23 @@ function FloatingDictionary:getDictionaryOrderSetting()
 	return order
 end
 
--- Dictionaries that are switched off at the moment are not in `order`. They keep
--- their rank.
-function FloatingDictionary:setDictionaryOrderSetting(order)
-	local saved = G_reader_settings:readSetting(SETTING_DICTIONARY_ORDER)
-	order = FloatingDictionary.mergeOrder(type(saved) == "table" and saved or {}, order)
-	G_reader_settings:saveSetting(SETTING_DICTIONARY_ORDER, order)
-end
-
--- The new order of a list of which only a part was shown: the others keep their
--- places. all: the list in its old order; shown: the part in its new order. What
--- is not in the old list comes last.
-function FloatingDictionary.mergeOrder(all, shown)
-	local is_shown, merged, count = {}, {}, 0
-	for _, id in ipairs(shown) do
-		is_shown[id] = true
+-- Lets the reader put the dictionaries in order. Those that are switched off at the moment keep their rank.
+function FloatingDictionary:arrangeDictionaries()
+	local items = {}
+	for i, name in ipairs(self:getDictionaryOrderSetting()) do
+		items[i] = { id = name, text = name }
 	end
-	for _, id in ipairs(all) do
-		if is_shown[id] then
-			count = count + 1
-			id = shown[count]
-		end
-		table.insert(merged, id)
+	if #items == 0 then
+		return UIManager:show(InfoMessage:new({ text = _("No dictionaries found. Install or enable a dictionary first.") }))
 	end
-	for i = count + 1, #shown do
-		table.insert(merged, shown[i])
-	end
-	return merged
-end
-
--- Swaps dict_name with its neighbor in the given direction (-1 = up/earlier,
--- 1 = down/later) and persists the new order. No-op at either end, or if
--- dict_name isn't currently in the (synced) order for any reason.
-function FloatingDictionary:moveDictionaryInOrder(dict_name, direction)
-	local order = self:getDictionaryOrderSetting()
-
-	local current_pos
-	for pos, name in ipairs(order) do
-		if name == dict_name then
-			current_pos = pos
-			break
-		end
-	end
-	if not current_pos then
-		return
-	end
-
-	local target_pos = current_pos + direction
-	if target_pos < 1 or target_pos > #order then
-		return
-	end
-
-	order[current_pos], order[target_pos] = order[target_pos], order[current_pos]
-	self:setDictionaryOrderSetting(order)
+	Arrange.show({
+		title = _("Dictionary order"),
+		items = items,
+		save = function(names)
+			local saved = G_reader_settings:readSetting(SETTING_DICTIONARY_ORDER)
+			G_reader_settings:saveSetting(SETTING_DICTIONARY_ORDER, Arrange.merge(type(saved) == "table" and saved or {}, names))
+		end,
+	})
 end
 
 -- Returns { [dict_name] = rank_number, ... }, rank 1 = shown first. A
@@ -2331,92 +1632,6 @@ function FloatingDictionary:getDictionaryRankMap()
 	return ranks
 end
 
--- Submenu (plain native KOReader Menu items, same family of widgets as
--- genVisibleActionsMenu above -- no custom widget code)
--- opened from the "Dictionary order" entry: one row per installed
--- dictionary, showing its current rank ("1.", "2.", ...) and its name, plus
--- a "Move up" / "Move down" pair of rows right underneath acting on
--- whichever dictionary the user tapped last.
-function FloatingDictionary:genDictionaryOrderMenu()
-	local order = self:getDictionaryOrderSetting()
-
-	if #order == 0 then
-		return {
-			{
-				text = _("No dictionaries found. Install or enable a dictionary first."),
-				enabled = false,
-			},
-		}
-	end
-
-	self._dict_order_selected = self._dict_order_selected or order[1]
-
-	local selected_still_installed = false
-	for _, name in ipairs(order) do
-		if name == self._dict_order_selected then
-			selected_still_installed = true
-			break
-		end
-	end
-	if not selected_still_installed then
-		self._dict_order_selected = order[1]
-	end
-
-	local function refresh(touchmenu_instance)
-		if not touchmenu_instance then
-			return
-		end
-		touchmenu_instance.item_table = self:genDictionaryOrderMenu()
-		touchmenu_instance:updateItems()
-	end
-
-	local items = {}
-
-	table.insert(items, FloatingDictionary.newHint(
-		_("Tap a dictionary to select it, then use \"Move up\" / \"Move down\" below to set its priority. Dictionaries higher on this list appear first when you look up a word.")))
-
-	table.insert(items, {
-		text_func = function()
-			return T(_("Move up: %1"), self._dict_order_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveDictionaryInOrder(self._dict_order_selected, -1)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			return T(_("Move down: %1"), self._dict_order_selected)
-		end,
-		keep_menu_open = true,
-		separator = true,
-		callback = function(touchmenu_instance)
-			self:moveDictionaryInOrder(self._dict_order_selected, 1)
-			refresh(touchmenu_instance)
-		end,
-	})
-
-	for pos, dict_name in ipairs(order) do
-		table.insert(items, {
-			text_func = function()
-				return T("%1. %2", pos, dict_name)
-			end,
-			radio = true,
-			checked_func = function()
-				return self._dict_order_selected == dict_name
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				self._dict_order_selected = dict_name
-				refresh(touchmenu_instance)
-			end,
-		})
-	end
-
-	return items
-end
-
 function FloatingDictionary:isShowExternalButtonsEnabled()
 	return G_reader_settings:nilOrTrue(SETTING_SHOW_EXTERNAL_BUTTONS)
 end
@@ -2425,9 +1640,9 @@ function FloatingDictionary:setShowExternalButtonsEnabled(enabled)
 	G_reader_settings:saveSetting(SETTING_SHOW_EXTERNAL_BUTTONS, enabled and true or false)
 end
 
--- Per-button visibility for buttons harvested from other plugins. Explicit user choice always wins; with no choice saved,
--- every button is shown except the extra Assistant buttons (Wikipedia (AI),
--- Term X-Ray (AI), custom prompts): only Dictionary (AI) is on by default.
+-- Whether the reader wants a certain button of another plugin. Without a choice,
+-- all are shown, except that of the Assistant plugin's many buttons only
+-- "Dictionary (AI)" is.
 function FloatingDictionary:isAssistantButtonId(id)
 	return type(id) == "string" and id:sub(1, 10) == "assistant_"
 end
@@ -2605,8 +1820,7 @@ end
 
 -- Saves a word in Vocabulary Builder as well, as its own "Add to vocabulary
 -- builder" button does (is_manual makes it save the word even when its "auto add
--- new words" is off). Returns whether it was added there, and whether Vocabulary
--- Builder had it already.
+-- new words" is off). Returns whether Vocabulary Builder has got it.
 function FloatingDictionary:mirrorWordToVocabBuilder(word, selected)
 	if not self:hasVocabBuilder() then
 		return false
@@ -2674,30 +1888,13 @@ function FloatingDictionary:setSaveDestination(destination)
 	G_reader_settings:saveSetting(SETTING_SAVE_DESTINATION, destination)
 end
 
--- Ordered list of actions that should currently render as footer buttons.
--- Driven solely by the user's individually configured visibility/order
--- (the previous Display mode overrides have been removed entirely):
---   * A text button hidden via isActionVisible() is never inserted here, so
---     it never reaches makeButtons() and is never rendered (not dimmed,
---     not grayed, not a placeholder -- simply absent).
---   * External buttons always follow both the group switch and their own
---     per-button visibility.
+-- The buttons of the card that the reader wants, in their order.
 function FloatingDictionary:getVisibleActions()
 	local visible = {}
 	for _, action in ipairs(self:getOrderedActions()) do
-		if action.kind == "external_button" then
-			if self:isShowExternalButtonsEnabled() and self:isActionVisible(action.id) then
-				table.insert(visible, action)
-			end
-		else
-			-- "Buttons shown in preview" (Shown/Hidden) is the single source
-			-- of truth for which buttons render in the floating dictionary
-			-- footer: a Hidden button is never inserted here, so it never
-			-- reaches makeButtons() and is never rendered (not dimmed,
-			-- not grayed, not a placeholder -- simply absent).
-			if self:isActionVisible(action.id) then
-				table.insert(visible, action)
-			end
+		if self:isActionVisible(action.id)
+			and (action.kind ~= "external_button" or self:isShowExternalButtonsEnabled()) then
+			table.insert(visible, action)
 		end
 	end
 	return visible
@@ -2747,271 +1944,164 @@ function FloatingDictionary:newButton(action, is_tab, step, entry, is_saved)
 	}
 end
 
--- Same pattern as genDictionaryOrderMenu: tap a row (radio) to select a
--- button, then "Move up"/"Move down" reorders it. Visibility keeps its own
--- explicit checkbox-style row (independent of selection) so hiding/showing
--- a button doesn't require selecting it first. Every callback rebuilds
--- touchmenu_instance.item_table from a fresh call to this function before
--- calling updateItems() -- calling updateItems() alone would repaint the
--- same stale closures (captured over the old order) without moving
--- anything, exactly like the earlier dictionary-order bug.
-function FloatingDictionary:genVisibleActionsMenu()
-	local orderable = {}
-	for _, action in ipairs(self:getOrderedActions()) do
-		-- "Buttons shown in preview" governs the text buttons (Highlight,
-		-- Wikipedia, Translate, Search, Save for review, ...) and the
-		-- Previous / Next result buttons, so those two can be shown/hidden,
-		-- reordered, given custom text or a custom icon (e.g. the left/right
-		-- arrow SVGs) exactly like every other button. Their default look
-		-- (the letters "P" / "N") is unchanged until the user customizes
-		-- them, and their navigation behavior is untouched (it lives in
-		-- showResult, not here).
-		-- The external-plugins group marker and individual other-plugin
-		-- buttons are still excluded: they live in "Other plugins" (see
-		-- genOtherPluginsMenu).
-		if not action.kind or action.kind == "nav_prev" or action.kind == "nav_next" then
-			table.insert(orderable, action)
-		end
-	end
-	local orderable_ids = {}
-	for _, action in ipairs(orderable) do
-		orderable_ids[action.id] = true
-	end
+-- Button texts and icons --------------------------------------------------------
 
-	if #orderable == 0 then
-		return {
-			{
-				text = _("No buttons available."),
-				enabled = false,
-			},
-		}
-	end
-
-	self._action_order_selected = self._action_order_selected or orderable[1].id
-	local selected_still_present = false
-	for _, action in ipairs(orderable) do
-		if action.id == self._action_order_selected then
-			selected_still_present = true
-			break
-		end
-	end
-	if not selected_still_present then
-		self._action_order_selected = orderable[1].id
-	end
-
-	local function refresh(touchmenu_instance)
-		if not touchmenu_instance then
-			return
-		end
-		touchmenu_instance.item_table = self:genVisibleActionsMenu()
-		touchmenu_instance:updateItems()
-	end
-
-	local items = {}
-
-	table.insert(items, FloatingDictionary.newHint(
-		_("Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it.")))
-
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			return T(_("Move up: %1"), action and action.label or self._action_order_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveAction(self._action_order_selected, -1, orderable_ids)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			return T(_("Move down: %1"), action and action.label or self._action_order_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:moveAction(self._action_order_selected, 1, orderable_ids)
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			local visible = self:isActionVisible(self._action_order_selected)
-			return T(visible and _("Hide: %1") or _("Show: %1"), action and action.label or self._action_order_selected)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:setActionVisible(self._action_order_selected, not self:isActionVisible(self._action_order_selected))
-			refresh(touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			local custom = self:getActionCustomLabel(self._action_order_selected)
-			local current = custom or action and (action.short_label or action.label) or "?"
-			return T(_("Button text: %1 (currently \"%2\")"),
-				action and action.label or self._action_order_selected, current)
-		end,
-		keep_menu_open = true,
-		callback = function(touchmenu_instance)
-			self:showActionCustomLabelDialog(self._action_order_selected, touchmenu_instance)
-		end,
-	})
-	table.insert(items, {
-		text_func = function()
-			local action = self:getActionById(self._action_order_selected)
-			local icon_path = self:getActionCustomIcon(self._action_order_selected)
-			local current = icon_path and icon_path:match("([^/]+)$") or _("none")
-			return T(_("Button icon: %1 (currently: %2)"),
-				action and action.label or self._action_order_selected, current)
-		end,
-		separator = true,
-		keep_menu_open = true,
-		sub_item_table_func = function()
-			return self:genActionCustomIconMenu(self._action_order_selected)
-		end,
-	})
-
-	for pos, action in ipairs(orderable) do
-		local action_id = action.id
-		table.insert(items, {
-			text_func = function()
-				local visibility = self:isActionVisible(action_id) and _("shown") or _("hidden")
-				return T("%1. %2 (%3)", pos, action.label, visibility)
-			end,
-			radio = true,
-			checked_func = function()
-				return self._action_order_selected == action_id
-			end,
-			keep_menu_open = true,
-			callback = function(touchmenu_instance)
-				self._action_order_selected = action_id
-				refresh(touchmenu_instance)
-			end,
-		})
-	end
-
-	return items
+-- What an icon file is called in the menu. Those that come with the plugin keep their Spanish names, because the settings
+-- of the readers refer to them.
+local function getIconName(file)
+	file = file:match("[^/]+$")
+	local names = {
+		["A+.svg"] = _("Larger text"),
+		["A.svg"] = _("Smaller text"),
+		["CAJA.svg"] = _("Box"),
+		["FLECHA DERECHA.svg"] = _("Arrow to the right"),
+		["FLECHA IZQUIERDA.svg"] = _("Arrow to the left"),
+		["FULLTEXT.svg"] = _("Page of text"),
+		["LUPA.svg"] = _("Magnifying glass"),
+		["RESALTADOR.svg"] = _("Highlighter"),
+		["TRADUCTOR.svg"] = _("Translation"),
+		["VOCABULARIO.svg"] = _("Dictionary"),
+		["WIKIPEDIA.svg"] = _("Wikipedia"),
+	}
+	return names[file] or (file:gsub("%.%w+$", ""))
 end
 
--- Small text-input dialog for setting (or clearing) one footer button's
--- custom label. Reuses the same InputDialog pattern as the other numeric
--- dialogs above (showCardHeightDialog, etc.), just with a plain text field
--- instead of input_type = "number". Leaving the field blank and saving
--- clears the custom label, and the button shows the name of its action again.
--- A separate "Reset to default" button is also offered for a one-tap clear
--- without having to manually empty the field first.
-function FloatingDictionary:showActionCustomLabelDialog(action_id, touchmenu_instance, refresh_menu_func, opts)
-	local action = self:getActionById(action_id)
-	if not action then
-		return
-	end
-	opts = opts or {}
-
-	refresh_menu_func = refresh_menu_func or self.genVisibleActionsMenu
-
-	local get_label = opts.get or function(id) return self:getActionCustomLabel(id) end
-	local set_label = opts.set or function(id, text) self:setActionCustomLabel(id, text) end
-	local current = get_label(action_id)
-
+-- Asks for the text of a button. Without one, it has its usual text.
+local function askForButtonText(touchmenu_instance, action, description, text, save)
 	local dialog
-	dialog = InputDialog:new{
+	local function finish(new_text)
+		save(new_text)
+		UIManager:close(dialog)
+		touchmenu_instance:updateItems()
+	end
+	dialog = InputDialog:new({
 		title = T(_("Button text: %1"), action.label),
-		description = opts.description
-			or _("Text for this button of the card. Leave it empty to show the name of the action."),
-		input = current or "",
-		input_hint = opts.input_hint or action.short_label or action.label,
-		buttons = {
+		description = description,
+		input = text or "",
+		input_hint = action.short_label,
+		buttons = { {
 			{
-				{
-					text = _("Cancel"),
-					id = "close",
-					callback = function()
-						UIManager:close(dialog)
-					end,
-				},
-				{
-					text = _("Reset to default"),
-					callback = function()
-						set_label(action_id, nil)
-						UIManager:close(dialog)
-						if touchmenu_instance then
-							touchmenu_instance.item_table = refresh_menu_func(self)
-							touchmenu_instance:updateItems()
-						end
-					end,
-				},
-				{
-					text = _("Save"),
-					is_enter_default = true,
-					callback = function()
-						local input_text = dialog:getInputText()
-						set_label(action_id, input_text)
-						UIManager:close(dialog)
-						if touchmenu_instance then
-							touchmenu_instance.item_table = refresh_menu_func(self)
-							touchmenu_instance:updateItems()
-						end
-					end,
-				},
+				text = _("Cancel"),
+				id = "close",
+				callback = function()
+					UIManager:close(dialog)
+				end,
 			},
-		},
-	}
+			{
+				text = _("Reset to default"),
+				callback = function()
+					finish(nil)
+				end,
+			},
+			{
+				text = _("Save"),
+				is_enter_default = true,
+				callback = function()
+					finish(dialog:getInputText())
+				end,
+			},
+		} },
+	})
 	UIManager:show(dialog)
 	dialog:onShowKeyboard()
 end
 
--- Radio-button submenu for picking a button's icon: "None (use text)" at
--- the top, then one entry per .svg file found in floatingdictionary-images/
--- (scanned fresh every time the submenu opens, so a file dropped in or
--- removed since the menu was last opened is picked up immediately, no
--- restart needed). The user never types a filename or path -- they just tap
--- the icon they want from the list, exactly like picking a font from
--- "Preview font" (genFontFamilyMenu) above.
-function FloatingDictionary:genActionCustomIconMenu(action_id)
+-- A row for each button of the card, with what the reader has chosen for it.
+function FloatingDictionary:genButtonLooksMenu()
 	local items = {}
-
-	table.insert(items, {
-		text = _("None (use text)"),
-		radio = true,
-		checked_func = function()
-			return self:getActionCustomIcon(action_id) == nil
-		end,
-		callback = function()
-			self:setActionCustomIcon(action_id, nil)
-		end,
-	})
-
-	local dir = self:getCustomIconsDir()
-	local icons = self:getAvailableCustomIcons()
-
-	if #icons == 0 then
+	for _i, action in ipairs(self:getOrderedActions()) do
 		table.insert(items, {
-			text = dir
-				and T(_("No .svg files found in %1"), CUSTOM_ICONS_DIR_NAME)
-				or _("Plugin folder not found."),
-			enabled = false,
+			text_func = function()
+				local icon = self:getActionCustomIcon(action.id)
+				local own = icon and getIconName(icon) or self:getActionCustomLabel(action.id)
+				return own and T("%1: %2", action.label, own) or action.label
+			end,
+			sub_item_table_func = function()
+				return self:genButtonLookMenu(action)
+			end,
 		})
-		return items
 	end
+	return items
+end
 
-	for _, filename in ipairs(icons) do
-		local fullpath = dir .. "/" .. filename
+function FloatingDictionary:genButtonLookMenu(action)
+	local items = {
+		{
+			text_func = function()
+				return T(_("Text: %1"), self:getActionCustomLabel(action.id) or action.short_label)
+			end,
+			enabled_func = function() -- an icon takes the place of the text
+				return self:getActionCustomIcon(action.id) == nil
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				askForButtonText(touchmenu_instance, action,
+					_("Text for this button of the card. Leave it empty to show the name of the action."),
+					self:getActionCustomLabel(action.id),
+					function(text) self:setActionCustomLabel(action.id, text) end)
+			end,
+		},
+		{
+			text_func = function()
+				local icon = self:getActionCustomIcon(action.id)
+				return T(_("Icon: %1"), icon and getIconName(icon) or _("none"))
+			end,
+			sub_item_table_func = function()
+				return self:genButtonIconMenu(action)
+			end,
+		},
+	}
+	if action.kind == "external_button" then
 		table.insert(items, {
-			text = filename,
+			text_func = function()
+				return T(_("Text in the small menu: %1"), self:getSmallMenuCustomLabel(action.id) or action.short_label)
+			end,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				askForButtonText(touchmenu_instance, action,
+					_("Text shown on this button. Leave blank to use the plugin's own name."),
+					self:getSmallMenuCustomLabel(action.id),
+					function(text) self:setSmallMenuCustomLabel(action.id, text) end)
+			end,
+		})
+	end
+	return items
+end
+
+-- The icons in the folder floatingdictionary-images, to which the reader can add files. It is read every time.
+function FloatingDictionary:genButtonIconMenu(action)
+	local items = {
+		{
+			text = _("None (use text)"),
 			radio = true,
 			checked_func = function()
-				return self:getActionCustomIcon(action_id) == fullpath
+				return self:getActionCustomIcon(action.id) == nil
 			end,
 			callback = function()
-				self:setActionCustomIcon(action_id, filename)
+				self:setActionCustomIcon(action.id, nil)
+			end,
+		},
+		max_per_page = 8,
+	}
+	for _i, file in ipairs(self:getAvailableCustomIcons()) do
+		table.insert(items, {
+			text = getIconName(file),
+			radio = true,
+			checked_func = function()
+				local icon = self:getActionCustomIcon(action.id)
+				return icon ~= nil and icon:match("[^/]+$") == file
+			end,
+			callback = function()
+				self:setActionCustomIcon(action.id, file)
 			end,
 		})
 	end
-
-	items.max_per_page = 8
+	if #items == 1 then
+		table.insert(items, {
+			text = T(_("No .svg files found in %1"), CUSTOM_ICONS_DIR_NAME),
+			enabled = false,
+		})
+	end
 	return items
 end
 
@@ -4673,7 +3763,6 @@ function FloatingDictionary:patchFastDict()
 		return
 	end
 	fastdict_shared.orig_rawSdcv = ReaderDictionary.rawSdcv
-	local plugin = self
 
 	-- Once a dictionary was downloaded, KOReader calls this a second time, to read
 	-- the list of the dictionaries anew.
@@ -4685,15 +3774,16 @@ function FloatingDictionary:patchFastDict()
 		return init(rd, ...)
 	end
 
+	-- It outlives this book, so it does not hold on to `self`.
 	ReaderDictionary.rawSdcv = function(rd, words, dict_names, fuzzy_search, lookup_progress_msg)
 		local function sdcv(...)
 			return fastdict_shared.orig_rawSdcv(rd, ...)
 		end
 
 		local found, unread
-		if plugin:isFastDictEnabled() and not fastdict_shared.session_disabled then
+		if FloatingDictionary:isFastDictEnabled() and not fastdict_shared.session_disabled then
 			local ok, results, more = pcall(function()
-				return plugin:getFastDictEngine(rd):lookup_words(words, dict_names, fuzzy_search)
+				return FloatingDictionary:getFastDictEngine(rd):lookup_words(words, dict_names, fuzzy_search)
 			end)
 			if not ok then
 				logger.warn("FastDict: engine error, disabled for this session:", results)
@@ -4737,10 +3827,7 @@ function FloatingDictionary:patchFastDict()
 	end
 end
 
--- Builds (or rebuilds) the sidecar offset caches for every installed
--- dictionary. Runs on UIManager:nextTick so the "building…" InfoMessage
--- actually gets painted before the (potentially slow, first-run-only) scan
--- blocks the UI thread.
+-- Makes the index files of all dictionaries. rebuild: also those that are there already.
 function FloatingDictionary:buildFastDictCaches(rebuild)
 	local rd = self.ui and self.ui.dictionary
 	if not rd then
@@ -4748,22 +3835,17 @@ function FloatingDictionary:buildFastDictCaches(rebuild)
 	end
 	local info = InfoMessage:new({ text = _("FastDict: building dictionary index caches…") })
 	UIManager:show(info)
-	UIManager:forceRePaint()
+	UIManager:forceRePaint() -- the first time takes a while
 	UIManager:nextTick(function()
-		local t0 = os.clock()
-		-- pcall so an unexpected error can never leave the "building…"
-		-- message stuck on screen.
+		local started = time.now()
 		local ok, unread = pcall(function()
 			local engine = self:getFastDictEngine(rd)
-			if rebuild then
-				return engine:rebuild_all()
-			end
-			return engine:build_all()
+			return rebuild and engine:rebuild_all() or engine:build_all()
 		end)
 		UIManager:close(info)
 		local text
 		if ok then
-			text = T(_("FastDict: caches ready (%1 s)."), string.format("%.1f", os.clock() - t0))
+			text = T(_("FastDict: caches ready (%1 s)."), string.format("%.1f", time.to_s(time.now() - started)))
 			if #unread > 0 then
 				text = text .. "\n\n" .. T(_("KOReader's own search (sdcv) still answers for: %1"), table.concat(unread, ", "))
 			end
@@ -4775,30 +3857,28 @@ function FloatingDictionary:buildFastDictCaches(rebuild)
 	end)
 end
 
--- Radio-free (independent) submenu for FastDict, nested under "Floating
--- Dictionary" in the KOReader menu: FastDict is a lookup-speed optimization
--- layered underneath the popup/display-mode features above it, not another
--- exclusive display mode, so it gets its own toggle rather than joining the
--- Display mode radio group.
 function FloatingDictionary:genFastDictMenu()
+	local function isEnabled()
+		return self:isFastDictEnabled()
+	end
 	return {
 		{
 			text = _("Enable instant lookups"),
-			checked_func = function()
-				return self:isFastDictEnabled()
-			end,
+			checked_func = isEnabled,
 			callback = function()
 				self:setFastDictEnabled(not self:isFastDictEnabled())
 			end,
 		},
 		{
 			text = _("Build index caches now"),
+			enabled_func = isEnabled,
 			callback = function()
 				self:buildFastDictCaches(false)
 			end,
 		},
 		{
 			text = _("Rebuild index caches"),
+			enabled_func = isEnabled,
 			callback = function()
 				self:buildFastDictCaches(true)
 			end,
@@ -4808,16 +3888,14 @@ function FloatingDictionary:genFastDictMenu()
 			text_func = function()
 				if not self:isFastDictEnabled() then
 					return _("Status: off — using sdcv")
-				end
-				if fastdict_shared.session_disabled then
+				elseif fastdict_shared.session_disabled then
 					return _("Status: error — using sdcv (see log)")
-				end
-				if not fastdict_shared.engine then
+				elseif not fastdict_shared.engine then
 					return _("Status: idle (loads on first lookup)")
 				end
 				local n_ok, n_bad = 0, 0
-				for _, s in ipairs(fastdict_shared.engine:status()) do
-					if s.supported then
+				for _i, dictionary in ipairs(fastdict_shared.engine:status()) do
+					if dictionary.supported then
 						n_ok = n_ok + 1
 					else
 						n_bad = n_bad + 1

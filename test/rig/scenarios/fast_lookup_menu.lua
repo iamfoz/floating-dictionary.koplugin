@@ -2,11 +2,12 @@
 return function(t)
     local plugin, dictionary = t:plugin(), t:ui().dictionary
     local function rows()
-        local texts = {}
+        local texts, enabled = {}, {}
         for i, item in ipairs(plugin:genFastDictMenu()) do
             texts[i] = item.text or item.text_func()
+            enabled[i] = not item.enabled_func or item.enabled_func() or false
         end
-        return texts
+        return texts, enabled
     end
     local function build(row)
         local menu = t:open_menu("Floating Dictionary", "Dictionary", "Fast lookups")
@@ -32,7 +33,9 @@ return function(t)
         return dir_of(path, ...)
     end
 
-    t:eq(rows()[4], "Status: idle (loads on first lookup)", "nothing was looked up yet")
+    local texts, enabled = rows()
+    t:eq(texts[4], "Status: idle (loads on first lookup)", "nothing was looked up yet")
+    t:check(enabled[2] and enabled[3], "the files can be made")
     local message = build("Build index caches now")
     t:check(message:find("caches ready", 1, true) and not message:find("sdcv", 1, true), "all are made: " .. message)
     t:eq(rows()[4], "Status: 3 dictionaries via FastDict, 0 via sdcv", "and in use")
@@ -57,5 +60,7 @@ return function(t)
     local menu = t:open_menu("Floating Dictionary", "Dictionary", "Fast lookups")
     t:tap_row(menu, "Enable instant lookups")
     t:close_windows()
-    t:eq(rows()[4], "Status: off — using sdcv", "switched off")
+    texts, enabled = rows()
+    t:eq(texts[4], "Status: off — using sdcv", "switched off")
+    t:check(not enabled[2] and not enabled[3], "then there is nothing to make")
 end

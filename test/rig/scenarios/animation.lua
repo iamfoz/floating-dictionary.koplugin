@@ -29,7 +29,7 @@ return function(t)
         return list
     end
     local function next_entry()
-        t:card():onNextDictionary()
+        t:tap_action("nav_next")
         t:wait(0.3)
         t:eq(t:card_counter(), "2/3", "the next entry")
     end
