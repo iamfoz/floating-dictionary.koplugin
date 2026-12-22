@@ -6,6 +6,9 @@ and answers batched lookups with the same dictionary filtering and ordering
 semantics as KOReader's sdcv invocation (-u bookname options).
 
 Pure LuaJIT; no unconditional KOReader dependencies.
+
+From FastDict by asxelot, https://github.com/asxelot/fastdict.koplugin, and changed for Floating Dictionary in 2026.
+GNU General Public License, version 3: see LICENSES/GPL-3.0.txt.
 ]]
 
 local stardict = require("stardict")

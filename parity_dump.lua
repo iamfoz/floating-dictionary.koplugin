@@ -3,6 +3,8 @@
 -- Usage (from the plugin directory): luajit parity_dump.lua <dict_dir> <words_file> [similar]
 -- With "similar" other forms of a word are tried too, as sdcv does without
 -- --exact-search; words that only look alike are left out.
+-- From FastDict by asxelot, https://github.com/asxelot/fastdict.koplugin, and changed for Floating Dictionary in 2026.
+-- GNU General Public License, version 3: see LICENSES/GPL-3.0.txt.
 package.path = "./?.lua;" .. package.path
 local engine_mod = require("engine")
 

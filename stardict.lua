@@ -6,6 +6,9 @@ Libs::LookupSimilarWord + libwrapper parse_data): binary search over .syn and
 .idx with stardict_strcmp, definitions formatted per field type.
 
 Pure LuaJIT + FFI; no unconditional KOReader dependencies.
+
+From FastDict by asxelot, https://github.com/asxelot/fastdict.koplugin, and changed for Floating Dictionary in 2026.
+GNU General Public License, version 3: see LICENSES/GPL-3.0.txt.
 ]]
 
 local ffi = require("ffi")

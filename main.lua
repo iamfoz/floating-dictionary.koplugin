@@ -5485,6 +5485,9 @@ end
 -- =============================================================================
 -- FastDict: instant (in-process) dictionary lookups.
 --
+-- After the plugin FastDict by asxelot, https://github.com/asxelot/fastdict.koplugin,
+-- GNU General Public License, version 3: see LICENSES/GPL-3.0.txt.
+--
 -- Hooks ReaderDictionary.rawSdcv -- a layer *below* the showDict patch this
 -- plugin already installs above -- and answers lookups with the in-process
 -- StarDict engine (engine.lua/stardict.lua/dictzip.lua). Special query syntax,

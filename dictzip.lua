@@ -7,6 +7,9 @@ separated with Z_FULL_FLUSH, so each one can be inflated independently with
 a raw-deflate inflater.
 
 Pure LuaJIT + FFI; no KOReader dependencies.
+
+From FastDict by asxelot, https://github.com/asxelot/fastdict.koplugin, and changed for Floating Dictionary in 2026.
+GNU General Public License, version 3: see LICENSES/GPL-3.0.txt.
 ]]
 
 local bit = require("bit")

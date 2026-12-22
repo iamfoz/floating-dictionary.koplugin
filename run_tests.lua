@@ -2,6 +2,8 @@
 -- Usage (from the plugin directory):
 --   python3 test/make_fixture.py /tmp/fixture
 --   luajit run_tests.lua /tmp/fixture
+-- From FastDict by asxelot, https://github.com/asxelot/fastdict.koplugin, and changed for Floating Dictionary in 2026.
+-- GNU General Public License, version 3: see LICENSES/GPL-3.0.txt.
 package.path = "./?.lua;" .. package.path
 
 T = { tests = {}, fixture_dir = arg[1] or error("usage: run_tests.lua <fixture_dir>") }
