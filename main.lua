@@ -23,9 +23,9 @@ local userpatch = require("userpatch")
 -- The plugin's own modules. KOReader keeps the modules of all plugins in one
 -- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
 -- without looking at theirs, and theirs are put back afterwards.
-local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, Arrange, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
+local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, Arrange, HighlightStyles, Updater, About, WordStore, WordReview, engine_mod
 do
-	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "arrange", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordscreens", "wordreview", "floatingdictionary_about" }
+	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "arrange", "highlightstyles", "dictzip", "stardict", "engine", "updater", "floatingdictionary_about", "wordstore", "wordscreens", "wordreview" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil
@@ -46,11 +46,11 @@ do
 	HighlightStyles = require("highlightstyles")
 	-- Checks GitHub Releases for a newer version and installs it.
 	Updater = require("updater")
+	-- The page about the plugin and the reader who created it.
+	About = require("floatingdictionary_about")
 	-- The words saved for review, and the screens that show them.
 	WordStore = require("wordstore")
 	WordReview = require("wordreview")
-	-- "About": the author's words, and the version.
-	AboutPanel = require("floatingdictionary_about")
 	-- FastDict, the StarDict engine that answers lookups inside KOReader.
 	engine_mod = require("engine")
 	for _, name in ipairs(names) do
@@ -527,7 +527,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 					text_func = function() return _("About") end,
 					keep_menu_open = true,
 					callback = function()
-						self:showAbout()
+						UIManager:show(About:new())
 					end,
 				},
 			},
@@ -593,23 +593,11 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				text_func = function() return _("About") end,
 				keep_menu_open = true,
 				callback = function()
-					self:showAbout()
+					UIManager:show(About:new())
 				end,
 			},
 		},
 	}
-end
-
--- "About": the author's page, and above their words "Version Major.Minor.Bugfix build <git short hash>" (without the
--- build when the plugin runs from a checkout, see _build.lua).
-function FloatingDictionary:showAbout()
-	local version, build, repo_url, next_version = Updater.getVersionInfo()
-	local lines = { build and T(_("Version %1 build %2"), version, build) or T(_("Version %1"), version) }
-	if next_version then
-		table.insert(lines, T(_("Version %1 is installed and starts with KOReader's next restart."), next_version))
-	end
-	table.insert(lines, T(_("Updates are checked at: %1"), repo_url))
-	AboutPanel.show(table.concat(lines, "\n"))
 end
 
 -- Gestures and KOReader's own menu for several words -----------------------------

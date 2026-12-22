@@ -1,280 +1,250 @@
 --[[--
-floatingdictionary_about.lua -- the plugin's "About" panel.
+floatingdictionary_about.lua -- the "About" page, in memory of DisastrousPatience83, who created this plugin.
 
-A centered popup (white rounded card with free space around it, Close button;
-tap outside the card or Back to close) showing a logo (a big "F" drawn with
-box characters) and, below it, the version and the text found in
-about_text.txt (same folder as this file). All of it scrolls together when it
-does not fit.
-
-Just paste or type your text in about_text.txt, nothing else: no blank
-lines, no formatting. Each line of the file becomes a paragraph, and the
-panel spaces, centers and wraps everything automatically. An empty file
-shows only the logo. No links, no QR code.
-
-USAGE
-    require("floatingdictionary_about").show(version_text)
+The page, its logo and the farewell on it are theirs. The farewell is in about_text.txt, one paragraph to a line, and is
+shown word for word in every language: please leave it as it is.
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
+local Button = require("ui/widget/button")
+local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
+local Font = require("ui/font")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local LineWidget = require("ui/widget/linewidget")
+local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
+local Size = require("ui/size")
+local T = require("ffi/util").template
+local TextBoxWidget = require("ui/widget/textboxwidget")
 local UIManager = require("ui/uimanager")
-local L10n = require("l10n")
+local Updater = require("updater")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
+local _ = require("l10n").gettext
 
-local _ = L10n.gettext
 local Screen = Device.screen
 
-local About = {}
+local AUTHOR = "DisastrousPatience83"
+local FAREWELL = (debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "about_text.txt"
 
--- File (next to this one) whose content is shown under the logo.
-local TEXT_FILE = "about_text.txt"
+local GAP = Screen:scaleBySize(10)
+local LOGO_SIZE = Screen:scaleBySize(84)
 
--- The logo: one line per entry. Each line starts at the same left edge, so
--- the vertical bars line up.
-local LOGO_LINES = {
-	"┏━━━━━━━━━",
-	"┃",
-	"┃",
-	"┣━━━━━━",
-	"┃",
-	"┃",
-	"┃",
-}
-
--- This plugin's own folder, resolved from this file's path.
-local function pluginDir()
-	local src = (debug.getinfo(1, "S").source or ""):match("^@(.+)$")
-	return src and src:match("^(.*)[/\\][^/\\]+$") or nil
-end
-
--- Content of about_text.txt laid out automatically: every non-empty line is
--- a paragraph, separated from the next by one blank line. nil when the file
--- is absent, unreadable or empty.
-local function readAboutText()
-	local dir = pluginDir()
-	if not dir then
+-- The author's words, with an empty line between the paragraphs. nil if the file is missing.
+local function readFarewell()
+	local file = io.open(FAREWELL, "rb")
+	if not file then
 		return nil
 	end
-	local f = io.open(dir .. "/" .. TEXT_FILE, "rb")
-	if not f then
-		return nil
-	end
-	local content = f:read("*a")
-	f:close()
-	if not content then
-		return nil
-	end
-	content = content:gsub("^\239\187\191", "") -- UTF-8 BOM
-	content = content:gsub("\r\n", "\n"):gsub("\r", "\n")
 	local paragraphs = {}
-	for raw in (content .. "\n"):gmatch("(.-)\n") do
-		local line = raw:gsub("^%s+", ""):gsub("%s+$", "")
-		if line ~= "" then
-			paragraphs[#paragraphs + 1] = line
+	for line in file:read("*a"):gmatch("[^\r\n]+") do
+		if line:find("%S") then
+			table.insert(paragraphs, line)
 		end
 	end
-	if #paragraphs == 0 then
-		return nil
-	end
+	file:close()
 	return table.concat(paragraphs, "\n\n")
 end
 
--- version_text: the lines between the logo and the text, or nil.
-function About.show(version_text)
-	local Button = require("ui/widget/button")
-	local CenterContainer = require("ui/widget/container/centercontainer")
-	local Font = require("ui/font")
-	local FrameContainer = require("ui/widget/container/framecontainer")
-	local Geom = require("ui/geometry")
-	local GestureRange = require("ui/gesturerange")
-	local HorizontalGroup = require("ui/widget/horizontalgroup")
-	local HorizontalSpan = require("ui/widget/horizontalspan")
-	local InputContainer = require("ui/widget/container/inputcontainer")
-	local Size = require("ui/size")
-	local TextBoxWidget = require("ui/widget/textboxwidget")
-	local TextWidget = require("ui/widget/textwidget")
-	local VerticalGroup = require("ui/widget/verticalgroup")
-	local VerticalSpan = require("ui/widget/verticalspan")
+-- The "F" of the plugin, in the proportions that its author gave it.
+local function newLogo()
+	local function newStroke(width, height)
+		return LineWidget:new({ background = Blitbuffer.COLOR_BLACK, dimen = Geom:new({ w = width, h = height }) })
+	end
+	local stroke = Screen:scaleBySize(5)
+	local upper = math.floor(LOGO_SIZE * 0.47) - stroke
+	return VerticalGroup:new({
+		align = "left",
+		allow_mirroring = false,
+		newStroke(LOGO_SIZE, stroke),
+		newStroke(stroke, upper),
+		newStroke(math.floor(LOGO_SIZE * 0.69), stroke),
+		newStroke(stroke, LOGO_SIZE - upper - 2 * stroke),
+	})
+end
 
-	local sw, sh = Screen:getWidth(), Screen:getHeight()
-	-- A smaller card, centered, with free space all around it: tapping that
-	-- space closes the panel.
-	local margin_x = math.floor(sw * 0.08)
-	local margin_y = math.floor(sh * 0.10)
-	local frame_w = sw - 2 * margin_x
-	local frame_h = sh - 2 * margin_y
-	local frame_pad = Screen:scaleBySize(20)
-	local border = Size.border.window
-	local content_w = frame_w - 2 * frame_pad - 2 * border
-	local content_h = frame_h - 2 * frame_pad - 2 * border
-	local gap = Screen:scaleBySize(10)
+local About = InputContainer:extend({
+	scroll_area = nil,
+	frame = nil,
+})
 
-	-- Created first (still empty) because the scrolling content keeps a
-	-- reference to it to repaint itself while scrolling.
-	local dialog
-	local function closeDialog()
-		if dialog then
-			UIManager:close(dialog)
+function About:init()
+	if Device:hasKeys() then
+		self.key_events.Close = { { Device.input.group.Back } }
+	end
+	if Device:hasDPad() then
+		self.key_events.CloseWithPress = { { "Press" }, event = "Close" }
+		self.key_events.ScrollUp = { { "Up" }, event = "ScrollPageUp" }
+		self.key_events.ScrollDown = { { "Down" }, event = "ScrollPageDown" }
+	end
+	self:build()
+end
+
+-- What the page says, from top to bottom, with the rows by which it is scrolled, so that no line is cut in two.
+function About:makeContent(width, view_height)
+	local content = VerticalGroup:new({ align = "center" })
+	local rows, bottom = {}, 0
+	-- last_row: the height of the lines at the end that are not parted, if it is more than one
+	local function add(widget, gap, line_height, last_row)
+		if gap then
+			table.insert(content, VerticalSpan:new({ width = gap }))
+			local row = rows[#rows]
+			row.content_bottom, row.bottom = row.bottom, row.bottom + gap -- KOReader wants no holes between the rows
+			bottom = bottom + gap
+		end
+		table.insert(content, widget)
+		local last = bottom + widget:getSize().h - (last_row or line_height)
+		for top = bottom, last - 1, line_height do
+			table.insert(rows, { top = top, bottom = top + line_height - 1 })
+		end
+		bottom = bottom + widget:getSize().h
+		table.insert(rows, { top = last, bottom = bottom - 1 })
+	end
+	local function addText(text, size, gap, is_bold, is_ending)
+		local widget = TextBoxWidget:new({
+			text = text,
+			face = Font:getFace("cfont", size),
+			bold = is_bold,
+			width = width,
+			alignment = "center",
+			auto_para_direction = true, -- the farewell is in English, whatever the language of KOReader
+		})
+		local height, line_height = widget:getSize().h, widget:getLineHeight()
+		add(widget, gap or is_ending and line_height, line_height,
+			is_ending and (height <= view_height / 2 and height or 4 * line_height))
+	end
+	local function addLine()
+		add(LineWidget:new({
+			background = Blitbuffer.COLOR_DARK_GRAY,
+			dimen = Geom:new({ w = math.floor(width / 3), h = Size.line.medium }),
+		}), 2 * GAP, Size.line.medium)
+	end
+
+	add(newLogo(), nil, LOGO_SIZE)
+
+	local version, build, repo_url, next_version = Updater.getVersionInfo()
+	addText(_("Floating Dictionary"), 22, GAP, true)
+	addText(build and T(_("Version %1 build %2"), version, build) or T(_("Version %1"), version), 16)
+	if next_version then
+		addText(T(_("Version %1 is installed and starts with KOReader's next restart."), next_version), 16)
+	end
+
+	addLine()
+	addText(T(_("In memory of %1"), AUTHOR), 22, 2 * GAP, true)
+	addText(_("who created Floating Dictionary and gave it freely to everyone"), 18)
+	local farewell = readFarewell()
+	if farewell then
+		-- The signature does not stand alone on the last page: it stays with the paragraph above it.
+		local beginning, ending = farewell:match("^(.+)\n\n([^\n]+\n\n[^\n]+)$")
+		addText(beginning or farewell, 20, 3 * GAP)
+		if ending then
+			addText(ending, 20, nil, false, true)
 		end
 	end
 
-	-- Footer: Close button (always visible, never scrolls).
+	addLine()
+	addText(_("Floating Dictionary goes on as they wished: free, for anyone who needs it."), 16, 2 * GAP)
+	addText(_("Licence: GNU Affero General Public License, version 3"), 16)
+	addText(T(_("Updates are checked at: %1"), repo_url), 16)
+	return content, rows
+end
+
+function About:build()
+	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+	self.dimen = Geom:new({ x = 0, y = 0, w = screen_w, h = screen_h })
+	if Device:isTouchDevice() then
+		self.ges_events.Tap = { GestureRange:new({ ges = "tap", range = self.dimen }) }
+	end
+
+	-- A card with free space around it, no wider than a screen that is held upright.
+	local border, padding = Size.border.window, Screen:scaleBySize(20)
+	local width = math.floor(math.min(screen_w, screen_h) * 0.84) - 2 * (padding + border)
+	local height = math.floor(screen_h * 0.8) - 2 * (padding + border)
+	if screen_w > screen_h then
+		height = math.floor(screen_h * 0.9) - 2 * (padding + border)
+	end
 	local close_button = Button:new({
 		text = _("Close"),
-		width = content_w,
-		callback = closeDialog,
+		width = width,
+		callback = function()
+			self:onClose()
+		end,
+		show_parent = self,
 	})
-	local footer = VerticalGroup:new({ align = "center" })
-	footer[#footer + 1] = VerticalSpan:new({ width = gap })
-	footer[#footer + 1] = close_button
-	local avail_h = content_h - footer:getSize().h
+	height = height - GAP - close_button:getSize().h
 
-	-- Logo: lines left-aligned inside their own block, so the bars line up;
-	-- the block itself is centered. It is a letter: an interface that runs from
-	-- right to left does not turn it round.
-	local logo_block = VerticalGroup:new({ align = "left", allow_mirroring = false })
-	for _i, line in ipairs(LOGO_LINES) do
-		logo_block[#logo_block + 1] = TextWidget:new({
-			text = line,
-			face = Font:getFace("cfont", 30),
-			bold = true,
-			max_width = content_w,
-			para_direction_rtl = false,
-		})
-	end
-
-	-- The scrollable part is the logo plus the text, one single column.
-	local ok_sc, ScrollableContainer = pcall(require, "ui/widget/container/scrollablecontainer")
-	-- When it scrolls, the container crops its view to (width - scroll bar
-	-- room) on the right. The content is made exactly that wide (with the same
-	-- room added on its left) so it neither scrolls sideways nor looks shifted.
-	local inner_w = content_w
-	local bar_room = 0
-	if ok_sc and ScrollableContainer then
-		bar_room = ScrollableContainer:getScrollbarWidth()
-		inner_w = content_w - 2 * bar_room
-	end
-
-	local scroll_content = VerticalGroup:new({ align = "center" })
-	scroll_content[#scroll_content + 1] = CenterContainer:new({
-		dimen = Geom:new({ w = inner_w, h = logo_block:getSize().h }),
-		logo_block,
+	-- The scroll bar is on one side. As much room is left on the other, so that the text stays in the middle.
+	local bar_room = ScrollableContainer:getScrollbarWidth()
+	local content, rows = self:makeContent(width - 2 * bar_room, height)
+	self.scroll_area = ScrollableContainer:new({
+		dimen = Geom:new({ w = width, h = math.min(height, content:getSize().h) }),
+		step_scroll_grid = rows,
+		hide_truncated_grid_items = true,
+		show_parent = self,
+		HorizontalGroup:new({
+			align = "top",
+			HorizontalSpan:new({ width = bar_room }),
+			content,
+		}),
 	})
+	self.cropping_widget = self.scroll_area
 
-	if version_text then
-		scroll_content[#scroll_content + 1] = VerticalSpan:new({ width = gap })
-		scroll_content[#scroll_content + 1] = TextBoxWidget:new({
-			text = version_text,
-			face = Font:getFace("cfont", 16),
-			width = inner_w,
-			alignment = "center",
-			auto_para_direction = true,
-		})
-	end
-
-	local about_text = readAboutText()
-	local text_widget
-	if about_text then
-		scroll_content[#scroll_content + 1] = VerticalSpan:new({ width = gap * 2 })
-		if ok_sc and ScrollableContainer then
-			scroll_content[#scroll_content + 1] = TextBoxWidget:new({
-				text = about_text,
-				face = Font:getFace("cfont", 20),
-				width = inner_w,
-				alignment = "center",
-				auto_para_direction = true,
-			})
-		end
-	end
-
-	local frame
-	local dialog_def = {
-		align = "center",
-		dimen = Geom:new({ x = 0, y = 0, w = sw, h = sh }),
-	}
-	if Device:isTouchDevice() then
-		dialog_def.ges_events = {
-			TapClose = { GestureRange:new({ ges = "tap", range = Geom:new({ x = 0, y = 0, w = sw, h = sh }) }) },
-		}
-		dialog_def.onTapClose = function(self_d, _arg, ges)
-			if not frame or not frame.dimen or ges.pos:notIntersectWith(frame.dimen) then
-				UIManager:close(self_d)
-			end
-			return true
-		end
-	end
-	if Device:hasKeys() then
-		dialog_def.key_events = { Close = { { Device.input.group.Back } } }
-		dialog_def.onClose = function(self_d)
-			UIManager:close(self_d)
-			return true
-		end
-	end
-	-- Refresh on show and on close, as InfoMessage does: without an explicit
-	-- refresh, nothing is painted on e-ink until something else triggers one.
-	dialog_def.onShow = function(self_d)
-		UIManager:setDirty(self_d, function()
-			return "ui", frame and frame.dimen
-		end)
-		return true
-	end
-	dialog_def.onCloseWidget = function()
-		UIManager:setDirty(nil, function()
-			return "ui", frame and frame.dimen
-		end)
-	end
-	dialog = InputContainer:new(dialog_def)
-
-	local column = VerticalGroup:new({ align = "center" })
-	if ok_sc and ScrollableContainer then
-		-- Logo + text scroll together when they are taller than the card.
-		local padded = HorizontalGroup:new({ align = "top" })
-		padded[#padded + 1] = HorizontalSpan:new({ width = bar_room })
-		padded[#padded + 1] = scroll_content
-		local view_h = math.min(padded:getSize().h, avail_h)
-		local scroll_container = ScrollableContainer:new({
-			dimen = Geom:new({ w = content_w, h = view_h }),
-			show_parent = dialog,
-			padded,
-		})
-		-- KOReader needs to know the cropping widget to repaint it properly.
-		dialog.cropping_widget = scroll_container
-		column[#column + 1] = scroll_container
-	else
-		-- Older KOReader without ScrollableContainer: the logo stays on top
-		-- and only the text scrolls.
-		local ScrollTextWidget = require("ui/widget/scrolltextwidget")
-		column[#column + 1] = scroll_content
-		if about_text then
-			local text_h = math.max(avail_h - scroll_content:getSize().h, Screen:scaleBySize(60))
-			text_widget = ScrollTextWidget:new({
-				text = about_text,
-				face = Font:getFace("cfont", 20),
-				width = content_w,
-				height = text_h,
-				alignment = "center",
-				dialog = dialog,
-			})
-			column[#column + 1] = text_widget
-		end
-	end
-	column[#column + 1] = footer
-
-	frame = FrameContainer:new({
+	self.frame = FrameContainer:new({
 		radius = Size.radius.window,
-		padding = frame_pad,
+		padding = padding,
 		margin = 0,
 		bordersize = border,
 		background = Blitbuffer.COLOR_WHITE,
-		column,
+		VerticalGroup:new({
+			align = "center",
+			self.scroll_area,
+			VerticalSpan:new({ width = GAP }),
+			close_button,
+		}),
 	})
-	dialog[1] = CenterContainer:new({
-		dimen = Geom:new({ w = sw, h = sh }),
-		frame,
-	})
+	self[1] = CenterContainer:new({ dimen = self.dimen, self.frame })
+end
 
-	UIManager:show(dialog)
-	return dialog
+-- When the screen is turned, KOReader opens its menu anew, over the page that was opened from it.
+function About:onScreenResize()
+	UIManager:nextTick(function()
+		if UIManager:isWidgetShown(self) then
+			UIManager:close(self)
+			self[1]:free()
+			self:build()
+			UIManager:show(self)
+		end
+	end)
+end
+
+function About:onShow()
+	UIManager:setDirty(self, function()
+		return "ui", self.frame.dimen
+	end)
+	return true
+end
+
+function About:onCloseWidget()
+	UIManager:setDirty(nil, function()
+		return "ui", self.frame.dimen
+	end)
+end
+
+function About:onTap(_arg, ges)
+	if ges.pos:notIntersectWith(self.frame.dimen) then
+		self:onClose()
+	end
+	return true
+end
+
+function About:onClose()
+	UIManager:close(self)
+	return true
 end
 
 return About

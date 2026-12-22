@@ -226,6 +226,9 @@ msgstr "Dicionário Flutuante"
 msgid "Floating Dictionary %1 is available (you have %2)."
 msgstr "O Dicionário Flutuante %1 está disponível (você tem %2)."
 
+msgid "Floating Dictionary goes on as they wished: free, for anyone who needs it."
+msgstr "O Dicionário Flutuante continua como era seu desejo: livre, para quem precisar dele."
+
 msgid "Floating Dictionary is up to date (%1)."
 msgstr "O Dicionário Flutuante está atualizado (%1)."
 
@@ -283,6 +286,9 @@ msgstr "Intensidade com que este estilo é desenhado, de 0 (muito claro) a 1 (s�
 msgid "Icon: %1"
 msgstr "Ícone: %1"
 
+msgid "In memory of %1"
+msgstr "Em memória de %1"
+
 msgid "Installing…"
 msgstr "Instalando…"
 
@@ -303,6 +309,9 @@ msgstr "Idioma: %1"
 
 msgid "Larger text"
 msgstr "Texto maior"
+
+msgid "Licence: GNU Affero General Public License, version 3"
+msgstr "Licença: GNU Affero General Public License, versão 3"
 
 msgid "Line thickness in pixels (%1-%2)."
 msgstr "Espessura da linha em pixels (%1-%2)."
@@ -696,3 +705,6 @@ msgstr "Palavras dominadas: %1"
 
 msgid "none"
 msgstr "nenhum"
+
+msgid "who created Floating Dictionary and gave it freely to everyone"
+msgstr "que criou o Dicionário Flutuante e o compartilhou livremente com todos"

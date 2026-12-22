@@ -226,6 +226,9 @@ msgstr "Floating Dictionary"
 msgid "Floating Dictionary %1 is available (you have %2)."
 msgstr "Floating Dictionary %1 is available (you have %2)."
 
+msgid "Floating Dictionary goes on as they wished: free, for anyone who needs it."
+msgstr "Floating Dictionary goes on as they wished: free, for anyone who needs it."
+
 msgid "Floating Dictionary is up to date (%1)."
 msgstr "Floating Dictionary is up to date (%1)."
 
@@ -283,6 +286,9 @@ msgstr "How dark this style is drawn, from 0 (very light) to 1 (solid)."
 msgid "Icon: %1"
 msgstr "Icon: %1"
 
+msgid "In memory of %1"
+msgstr "In memory of %1"
+
 msgid "Installing…"
 msgstr "Installing…"
 
@@ -303,6 +309,9 @@ msgstr "Language: %1"
 
 msgid "Larger text"
 msgstr "Larger text"
+
+msgid "Licence: GNU Affero General Public License, version 3"
+msgstr "Licence: GNU Affero General Public License, version 3"
 
 msgid "Line thickness in pixels (%1-%2)."
 msgstr "Line thickness in pixels (%1-%2)."
@@ -696,3 +705,6 @@ msgstr "Words mastered: %1"
 
 msgid "none"
 msgstr "none"
+
+msgid "who created Floating Dictionary and gave it freely to everyone"
+msgstr "who created Floating Dictionary and gave it freely to everyone"
