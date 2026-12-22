@@ -7,11 +7,17 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+msgid "    Button Text: %1"
+msgstr "    Texto del botón: %1"
+
 msgid "%1 (thickness: %2)"
 msgstr "%1 (%2)"
 
 msgid "%1 - %2"
 msgstr "%1 - %2"
+
+msgid "%1 darkness"
+msgstr "Intensidad de %1"
 
 msgid "%1 thickness"
 msgstr "Grosor de %1"
@@ -25,32 +31,26 @@ msgstr "%1/%2"
 msgid "(no context saved for this word)"
 msgstr "(no hay contexto guardado para esta palabra)"
 
-msgid "+Vocab"
-msgstr "+Vocab"
-
 msgid "About"
 msgstr "Acerca de"
 
 msgid "Add Note"
 msgstr "Añadir nota"
 
-msgid "Add to vocabulary builder"
-msgstr "Añadir a vocabulario"
+msgid "Added \"%1\" to Vocabulary Builder."
+msgstr "«%1» añadida a Vocabulary Builder."
+
+msgid "Added \"%1\" to Word Review and Vocabulary Builder."
+msgstr "«%1» añadida a Repaso de palabras y a Vocabulary Builder."
 
 msgid "Added \"%1\" to Word Review."
 msgstr "Se añadió \"%1\" a Repaso de palabras."
-
-msgid "Added to vocabulary builder."
-msgstr "Añadida a vocabulario."
 
 msgid "All (%1)"
 msgstr "Todos (%1)"
 
 msgid "Appearance"
 msgstr "Apariencia"
-
-msgid "Apply current style and color to all highlights"
-msgstr "Aplicar a todos los subrayados"
 
 msgid "Available buttons"
 msgstr "Botones disponibles"
@@ -103,8 +103,8 @@ msgstr "Buscar actualizaciones"
 msgid "Checking for updates…"
 msgstr "Buscando actualizaciones…"
 
-msgid "Choose up to 3 buttons for the small selection menu (shown when you select text), and set their order."
-msgstr "Elige hasta 3 botones para el menú pequeño de selección (aparece al seleccionar texto) y define su orden."
+msgid "Choose up to %1 buttons for the small selection menu, and set their order."
+msgstr "Elige hasta %1 botones para el menú pequeño de selección y define su orden."
 
 msgid "Classic"
 msgstr "Clásico"
@@ -117,9 +117,6 @@ msgstr "Contexto"
 
 msgid "Context menu"
 msgstr "Menú contextual"
-
-msgid "Could not add word to vocabulary builder."
-msgstr "No se pudo añadir la palabra."
 
 msgid "Could not check for updates."
 msgstr "No se pudo buscar actualizaciones."
@@ -135,6 +132,9 @@ msgstr "No se pudo traducir."
 
 msgid "Crosshatch"
 msgstr "Trama cruzada"
+
+msgid "Darkness: %1 %"
+msgstr "Intensidad: %1 %"
 
 msgid "Dash underline"
 msgstr "Subrayado discontinuo"
@@ -160,11 +160,8 @@ msgstr "Eliminar seleccionadas"
 msgid "Deselect all"
 msgstr "Deseleccionar todo"
 
-msgid "Diagonal thick"
-msgstr "Diagonal gruesa"
-
-msgid "Diagonal thin"
-msgstr "Diagonal fina"
+msgid "Diagonal"
+msgstr "Diagonal"
 
 msgid "Dictionary"
 msgstr "Diccionario"
@@ -175,17 +172,14 @@ msgstr "Consulta"
 msgid "Dictionary order"
 msgstr "Orden de diccionarios"
 
-msgid "Display mode"
-msgstr "Modo de vista"
-
-msgid "Display mode: %1"
-msgstr "Modo de vista: %1"
-
 msgid "Dotted"
 msgstr "Punteado"
 
 msgid "Dotted underline"
 msgstr "Subrayado punteado"
+
+msgid "Double underline"
+msgstr "Subrayado doble"
 
 msgid "Download"
 msgstr "Descargar"
@@ -204,6 +198,9 @@ msgstr "Animaciones de tarjeta"
 
 msgid "Enable instant lookups"
 msgstr "Búsquedas instantáneas"
+
+msgid "Enable small menu"
+msgstr "Activar menú pequeño"
 
 msgid "Exit Flashcards"
 msgstr "Salir de tarjetas"
@@ -256,20 +253,11 @@ msgstr "Tipografía"
 msgid "Font size for the word/definition text in every dictionary popup."
 msgstr "Tamaño de letra en la ventana emergente."
 
-msgid "Full"
-msgstr "Completo"
-
 msgid "Fulltext search"
 msgstr "Buscar en el texto"
 
-msgid "Gray highlight opacity: "
-msgstr "Opacidad del gris: "
-
-msgid "Grid thick"
-msgstr "Cuadrícula gruesa"
-
-msgid "Grid thin"
-msgstr "Cuadrícula fina"
+msgid "Grid"
+msgstr "Cuadrícula"
 
 msgid "Hide: %1"
 msgstr "Ocultar: %1"
@@ -277,23 +265,20 @@ msgstr "Ocultar: %1"
 msgid "Highlight"
 msgstr "Resaltar"
 
-msgid "Highlight color: "
-msgstr "Color: "
-
-msgid "Highlight line height: "
-msgstr "Altura de línea: "
-
 msgid "Highlight styles"
 msgstr "Estilos de subrayado"
+
+msgid "How dark or light this style's lines/dots are, from 0 (very light) to 1 (solid dark)."
+msgstr "Lo oscuras o claras que son las líneas o puntos de este estilo, de 0 (muy claro) a 1 (oscuro sólido)."
+
+msgid "Kindle"
+msgstr "Kindle"
 
 msgid "Kobo"
 msgstr "Kobo"
 
 msgid "Language"
 msgstr "Idioma"
-
-msgid "Language learner"
-msgstr "Aprender idiomas"
 
 msgid "Language: %1"
 msgstr "Idioma: %1"
@@ -303,9 +288,6 @@ msgstr "Más tarde"
 
 msgid "Line thickness in pixels (%1-%2)."
 msgstr "Grosor en píxeles (%1-%2)."
-
-msgid "Link copied to clipboard"
-msgstr "Enlace copiado al portapapeles"
 
 msgid "Manage saved words"
 msgstr "Gestionar palabras guardadas"
@@ -318,9 +300,6 @@ msgstr "Dominadas (%1)"
 
 msgid "Maximum of %1 buttons. Remove one first."
 msgstr "Máximo de %1 botones. Elimina uno primero."
-
-msgid "Minimal"
-msgstr "Mínimo"
 
 msgid "Move down"
 msgstr "Mover abajo"
@@ -336,6 +315,12 @@ msgstr "Mover arriba"
 
 msgid "Move up: %1"
 msgstr "Subir: %1"
+
+msgid "Near word"
+msgstr "Junto a la palabra"
+
+msgid "Near word (hug the selection)"
+msgstr "Junto a la palabra (pegado a la selección)"
 
 msgid "Next"
 msgstr "Siguiente"
@@ -364,6 +349,9 @@ msgstr "Instale o active un diccionario."
 msgid "No installable package found in this release."
 msgstr "No se encontró un paquete instalable en esta versión."
 
+msgid "No other dictionary plugins detected."
+msgstr "No se han detectado otros complementos de diccionario."
+
 msgid "No selection to annotate."
 msgstr "No hay selección para anotar."
 
@@ -375,9 +363,6 @@ msgstr "Nada seleccionado."
 
 msgid "No text to translate."
 msgstr "Sin texto para traducir."
-
-msgid "No word to add."
-msgstr "Sin palabra que añadir."
 
 msgid "No words in this view"
 msgstr "No hay palabras en esta vista"
@@ -397,9 +382,6 @@ msgstr "Ninguno (usar texto)"
 msgid "Note"
 msgstr "Nota"
 
-msgid "Note marker: "
-msgstr "Marcador: "
-
 msgid "Nothing to save."
 msgstr "Nada que guardar."
 
@@ -412,14 +394,14 @@ msgstr "Solo palabras guardadas"
 msgid "Open in browser"
 msgstr "Abrir en el navegador"
 
+msgid "Other plugins"
+msgstr "Otros complementos"
+
 msgid "Outline thick"
 msgstr "Contorno grueso"
 
 msgid "Percentage of the screen height used by the dictionary card (%1-%2)."
 msgstr "Porcentaje de pantalla (%1-%2)."
-
-msgid "Personal"
-msgstr "Personal"
 
 msgid "Plain underline"
 msgstr "Subrayado simple"
@@ -447,6 +429,9 @@ msgstr "Tamaño de letra"
 
 msgid "Popup font size: %1"
 msgstr "Tamaño de letra: %1"
+
+msgid "Popup position: %1"
+msgstr "Posición de la ventana: %1"
 
 msgid "Popup style"
 msgstr "Estilo"
@@ -484,8 +469,20 @@ msgstr "Reiniciar ahora"
 msgid "Save"
 msgstr "Guardar"
 
+msgid "Save destination (requires Vocabulary Builder)"
+msgstr "Destino al guardar (requiere Vocabulary Builder)"
+
+msgid "Save destination: %1"
+msgstr "Destino al guardar: %1"
+
 msgid "Save for review"
 msgstr "Guardar para repaso"
+
+msgid "Screen edge"
+msgstr "Borde de la pantalla"
+
+msgid "Screen edge (top/bottom, always)"
+msgstr "Borde de la pantalla (arriba/abajo, siempre)"
 
 msgid "Search"
 msgstr "Buscar"
@@ -502,8 +499,8 @@ msgstr "Seleccionar varias"
 msgid "Set"
 msgstr "Aplicar"
 
-msgid "Show buttons from other dictionary plugins"
-msgstr "Botones de otros diccionarios"
+msgid "Show buttons from other plugins"
+msgstr "Mostrar botones de otros complementos"
 
 msgid "Show review word when opening a book"
 msgstr "Mostrar palabra al abrir un libro"
@@ -511,11 +508,20 @@ msgstr "Mostrar palabra al abrir un libro"
 msgid "Show review word when waking from sleep"
 msgstr "Mostrar palabra al reactivar pantalla"
 
+msgid "Show the small Highlight / Add Note / Save for review menu next to a selection. This is independent from the floating dictionary card above: you can turn either one off on its own."
+msgstr "Muestra el menú pequeño Resaltar / Añadir nota / Guardar para repaso junto a la selección. Es independiente de la tarjeta flotante del diccionario de arriba: puedes desactivar cada una por separado."
+
 msgid "Show: %1"
 msgstr "Mostrar: %1"
 
+msgid "Shows a compact Floating Dictionary before opening the full dictionary popup."
+msgstr "Muestra un diccionario flotante compacto antes de abrir la ventana completa del diccionario."
+
 msgid "Small menu buttons"
 msgstr "Botones del menú pequeño"
+
+msgid "Smart Highlight"
+msgstr "Resaltado inteligente"
 
 msgid "Solid light"
 msgstr "Sólido claro"
@@ -538,17 +544,32 @@ msgstr "Toque un botón y use \"Subir\" / \"Bajar\" para moverlo. Use la casilla
 msgid "Tap a dictionary to select it, then use \"Move up\" / \"Move down\" below to set its priority. Dictionaries higher on this list appear first when you look up a word."
 msgstr "Toque un diccionario y use \"Subir\" / \"Bajar\" para ordenarlo. Los primeros de la lista aparecen antes."
 
+msgid "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
+msgstr "Toca un complemento para seleccionarlo y usa «Mover arriba» / «Mover abajo» para fijar su posición. Usa la casilla para mostrarlo u ocultarlo."
+
+msgid "Text buttons"
+msgstr "Botones de texto"
+
 msgid "Text shown on this button in the popup. Leave blank to use the default single-letter icon."
 msgstr "Déjelo en blanco para usar una letra por defecto."
 
+msgid "Text shown on this button. Leave blank to use the plugin's own name."
+msgstr "Texto que se muestra en este botón. Déjalo en blanco para usar el nombre del propio complemento."
+
 msgid "Thick underline"
 msgstr "Subrayado grueso"
+
+msgid "Thickness: %1 px"
+msgstr "Grosor: %1 px"
 
 msgid "This Book (%1)"
 msgstr "Este libro (%1)"
 
 msgid "Translate"
 msgstr "Traducir"
+
+msgid "Treat a 2+ word selection as a highlight instead of a dictionary lookup. The text is highlighted instantly with no popup, using your current highlight settings. Single words (including hyphenated ones like well-known) are unaffected. When this is off, multi-word selections follow KOReader's own \"long-press on text\" setting instead, exactly as if this plugin were not installed."
+msgstr "Trata una selección de 2 o más palabras como un resaltado en lugar de una búsqueda en el diccionario. El texto se resalta al instante, sin ventana, con tu configuración de resaltado actual. Las palabras sueltas (incluidas las compuestas con guion, como well-known) no se ven afectadas. Si está desactivado, las selecciones de varias palabras siguen el ajuste «pulsación larga sobre el texto» del propio KOReader, exactamente como si este complemento no estuviera instalado."
 
 msgid "Unknown book"
 msgstr "Libro desconocido"
@@ -562,17 +583,23 @@ msgstr "Búsqueda de actualizaciones cancelada."
 msgid "Update download failed: %1"
 msgstr "Error al descargar la actualización: %1"
 
+msgid "Update failed: the download address is not a secure (https) URL."
+msgstr "Error al actualizar: la dirección de descarga no es una URL segura (https)."
+
 msgid "Update install failed: %1"
 msgstr "Error al instalar la actualización: %1"
 
 msgid "Use book font (default)"
 msgstr "Usar tipografía del libro"
 
+msgid "Use this style"
+msgstr "Usar este estilo"
+
 msgid "View full release notes"
 msgstr "Ver notas completas"
 
-msgid "Vocabulary builder is not available."
-msgstr "Vocabulario no disponible."
+msgid "Vocabulary Builder only"
+msgstr "Solo Vocabulary Builder"
 
 msgid "Wavy fill"
 msgstr "Relleno ondulado"
@@ -594,6 +621,9 @@ msgstr "Repaso de palabras"
 
 msgid "Word Review (%1)"
 msgstr "Repaso de palabras (%1)"
+
+msgid "Word Review only"
+msgstr "Solo Repaso de palabras"
 
 msgid "Word source: %1"
 msgstr "Origen de la palabra: %1"

@@ -1,5 +1,7 @@
 -- Standalone test harness for FastDict pure modules.
--- Usage: cd plugins/fastdict.koplugin && $LUAJIT test/run_tests.lua $SCRATCH/fixture
+-- Usage (from the plugin directory):
+--   python3 test/make_fixture.py /tmp/fixture
+--   luajit run_tests.lua /tmp/fixture
 package.path = "./?.lua;" .. package.path
 
 T = { tests = {}, fixture_dir = arg[1] or error("usage: run_tests.lua <fixture_dir>") }
@@ -30,12 +32,9 @@ function T.run()
     os.exit(failed == 0 and 0 or 1)
 end
 
--- test files register into T; added in later tasks:
+-- test files register themselves into T
 for _, mod in ipairs({ "test_dictzip", "test_stardict", "test_engine" }) do
-    local ok, err = pcall(dofile, "test/" .. mod .. ".lua")
-    if not ok and not tostring(err):match("No such file") and not tostring(err):match("cannot open") then
-        error(err)
-    end
+    dofile("test/" .. mod .. ".lua")
 end
 
 T.run()

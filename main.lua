@@ -12,6 +12,7 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
+local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
 local LineWidget = require("ui/widget/linewidget")
@@ -125,6 +126,12 @@ if not UIManager._floatingdictionary_repaint_patched then
 
 	local FLOATINGDICT_ANIM_STEPS = 10
 
+	-- Only override _repaint when both upvalues it relies on were found in
+	-- this KOReader build; otherwise skip the animation patch rather than
+	-- break every screen refresh.
+	if not (refresh_methods and update_dither) then
+		logger.warn("FloatingDictionary: UIManager._repaint upvalues not found, swipe animation patch skipped")
+	else
 	UIManager._repaint = function(self)
 		local dirty = false
 		local dithered = false
@@ -252,6 +259,7 @@ if not UIManager._floatingdictionary_repaint_patched then
 
 		self._refresh_stack = {}
 		self.refresh_counted = false
+	end
 	end
 end
 
@@ -1613,11 +1621,23 @@ end
 local function appendStyleAttr(attrs, style)
 	attrs = attrs or ""
 
-	if attrs:find("style%s*=") then
-		return attrs:gsub('style%s*=%s*"([^"]*)"', 'style="%1; ' .. style .. '"', 1)
+	-- Extend an existing double- or single-quoted style="..." attribute;
+	-- the replacement is a function so "%" in style is never interpreted.
+	local n
+	local padded = " " .. attrs -- so a leading style= also matches (%s before it)
+	attrs, n = padded:gsub('(%sstyle%s*=%s*)"([^"]*)"', function(pre, val)
+		return pre .. '"' .. val .. "; " .. style .. '"'
+	end, 1)
+	if n == 0 then
+		attrs, n = padded:gsub("(%sstyle%s*=%s*)'([^']*)'", function(pre, val)
+			return pre .. "'" .. val .. "; " .. style .. "'"
+		end, 1)
+	end
+	if n > 0 then
+		return (attrs:sub(2))
 	end
 
-	return attrs .. ' style="' .. style .. '"'
+	return padded:sub(2) .. ' style="' .. style .. '"'
 end
 
 -- Fallback HTML normalization ------------------------------------------------
@@ -3873,6 +3893,11 @@ function FloatingDictionary:onSuspend()
 			self:popCard()
 		end)
 	end
+	-- The small selection menu is shown independently of the dictionary card,
+	-- so it can be open with an empty popup stack.
+	pcall(function()
+		self:closeActionMenu()
+	end)
 	-- The "Word to review" popup (shown by WordReview:maybeShowReview via
 	-- showReviewPopup) is deliberately its own self-contained card, kept
 	-- outside popup_stack/cascade_history, so popCard() above never touches
@@ -5531,9 +5556,11 @@ function FloatingDictionary:genOtherPluginsMenu()
 
 	self:getExternalActions()
 	local orderable = {}
+	local orderable_ids = {}
 	for _, action in ipairs(self:getOrderedActions()) do
 		if type(action.id) == "string" and action.id:sub(1, 4) == "ext:" then
 			table.insert(orderable, action)
+			orderable_ids[action.id] = true
 		end
 	end
 
@@ -5578,7 +5605,7 @@ function FloatingDictionary:genOtherPluginsMenu()
 		end,
 		keep_menu_open = true,
 		callback = function(touchmenu_instance)
-			self:moveAction(self._other_plugin_selected, -1)
+			self:moveAction(self._other_plugin_selected, -1, orderable_ids)
 			refresh(touchmenu_instance)
 		end,
 	})
@@ -5589,7 +5616,7 @@ function FloatingDictionary:genOtherPluginsMenu()
 		end,
 		keep_menu_open = true,
 		callback = function(touchmenu_instance)
-			self:moveAction(self._other_plugin_selected, 1)
+			self:moveAction(self._other_plugin_selected, 1, orderable_ids)
 			refresh(touchmenu_instance)
 		end,
 	})
@@ -7135,6 +7162,11 @@ function FloatingDictionary:patchHighlightMenu()
 
 	local original_addToMainMenu = highlight.addToMainMenu
 	local plugin = self
+	-- The native Highlights menu is built from KOReader's own translation
+	-- catalog (device language), not this plugin's: compare against that,
+	-- otherwise the matches below fail whenever the plugin language differs
+	-- from KOReader's or the .po wording differs from KOReader's.
+	local KO_ = require("gettext")
 
 	highlight.addToMainMenu = function(highlight_self, menu_items)
 		-- Let ReaderHighlight build menu_items.highlight_options exactly as
@@ -7161,7 +7193,7 @@ function FloatingDictionary:patchHighlightMenu()
 				-- counting/notification logic work, only adds the missing
 				-- refresh step after they run.
 				for _idx, item in ipairs(menu_items.highlight_options.sub_item_table) do
-					if item.text == _("Apply current style and color to all highlights")
+					if item.text == KO_("Apply current style and color to all highlights")
 						and type(item.callback) == "function" and not item._floatingdictionary_refresh_patched then
 						local original_callback = item.callback
 						item._floatingdictionary_refresh_patched = true
@@ -7249,10 +7281,10 @@ function FloatingDictionary:patchHighlightMenu()
 				-- doesn't touch anything else (style radios, "Apply to all",
 				-- PDF write-in) since those are left in place untouched.
 				local HIDDEN_NATIVE_PREFIXES = {
-					_("Highlight color: "), -- KOReader menu text (US spelling)
-					_("Gray highlight opacity: "),
-					_("Highlight line height: "),
-					_("Note marker: "),
+					KO_("Highlight color: "), -- KOReader menu text (US spelling)
+					KO_("Gray highlight opacity: "),
+					KO_("Highlight line height: "),
+					KO_("Note marker: "),
 				}
 				local filtered_items = {}
 				for _idx, item in ipairs(sub_items) do
@@ -7283,7 +7315,7 @@ function FloatingDictionary:patchHighlightMenu()
 				-- other item keeps its existing relative order.
 				local apply_index = nil
 				for idx, item in ipairs(filtered_items) do
-					if item.text == _("Apply current style and color to all highlights") then
+					if item.text == KO_("Apply current style and color to all highlights") then
 						apply_index = idx
 						break
 					end
@@ -7724,6 +7756,11 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		if not spec then
 			return
 		end
+		-- With "Show buttons from other plugins" off those buttons cannot be
+		-- run (they are no longer discovered), so don't draw dead buttons.
+		if spec.kind == "external_button" and not self:isShowExternalButtonsEnabled() then
+			return
+		end
 		seen_ids[action_id] = true
 		-- Buttons from other plugins show the user's own Button Text when one
 		-- is set (see genSmallMenuButtonsMenu > Other plugins); only the
@@ -7868,7 +7905,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 		if dict_close_callback then
 			pcall(dict_close_callback)
 		end
-		return self:showSearchDialog(word)
+		return self:showSearchDialog(self:getSearchText(word))
 	end
 
 	return true
@@ -9508,7 +9545,7 @@ function FloatingDictionary:lookupSelectedWord(dict_self, text)
 	if info_ok and info then
 		nparams = info.nparams
 	end
-	logger.warn("FloatingDictionary: lookupSelectedWord text=", text, "nparams=", nparams, "highlight=", highlight)
+	logger.dbg("FloatingDictionary: lookupSelectedWord text=", text, "nparams=", nparams)
 
 	self.pending_cascade_step = true
 	local ok, err
@@ -9521,8 +9558,8 @@ function FloatingDictionary:lookupSelectedWord(dict_self, text)
 			dict_self:onLookupWord(text, nil, highlight, nil)
 		end)
 	end
-	logger.warn("FloatingDictionary: onLookupWord call ok=", ok, "err=", err)
 	if not ok then
+		logger.warn("FloatingDictionary: onLookupWord failed:", err)
 		self.pending_cascade_step = false
 	end
 
@@ -10189,6 +10226,10 @@ function FloatingDictionary:patchFastDict()
 		ReaderDictionary = mod
 	end
 
+	if type(ReaderDictionary.rawSdcv) ~= "function" then
+		logger.warn("FastDict: ReaderDictionary.rawSdcv not found, instant lookups disabled.")
+		return
+	end
 	fastdict_shared.orig_rawSdcv = ReaderDictionary.rawSdcv
 	local plugin = self
 
@@ -10227,13 +10268,18 @@ function FloatingDictionary:buildFastDictCaches(rebuild)
 	UIManager:show(info)
 	UIManager:forceRePaint()
 	UIManager:nextTick(function()
-		local engine = self:getFastDictEngine(rd)
 		local t0 = os.clock()
-		local ok, err
-		if rebuild then
-			ok, err = engine:rebuild_all()
-		else
-			ok, err = engine:build_all()
+		-- pcall so an unexpected error can never leave the "building…"
+		-- message stuck on screen.
+		local ok_call, ok, err = pcall(function()
+			local engine = self:getFastDictEngine(rd)
+			if rebuild then
+				return engine:rebuild_all()
+			end
+			return engine:build_all()
+		end)
+		if not ok_call then
+			ok, err = nil, ok
 		end
 		UIManager:close(info)
 		if ok then

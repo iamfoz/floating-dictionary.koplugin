@@ -1,5 +1,6 @@
--- Dump engine lookup results in a TSV format for parity.py.
--- Usage: luajit test/parity_dump.lua <dict_dir> <words_file>
+-- Dump engine lookup results as TSV (word index, dictionary, headword,
+-- definition) so they can be diffed against sdcv output.
+-- Usage (from the plugin directory): luajit parity_dump.lua <dict_dir> <words_file>
 package.path = "./?.lua;" .. package.path
 local engine_mod = require("engine")
 

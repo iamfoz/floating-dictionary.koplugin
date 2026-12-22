@@ -1,6 +1,6 @@
 local dictzip = require("dictzip")
 
--- ground truth: rebuild the uncompressed .dict content exactly like make_fixture.py
+-- ground truth: rebuild the uncompressed .dict content exactly like test/make_fixture.py
 -- (sorted by stardict key; definitions concatenated). We read it via Python-generated
 -- fixture metadata instead: decompress whole file through the reader and compare
 -- against gzip CLI output.
@@ -83,5 +83,19 @@ T.add("dictzip: rejects gzip with FEXTRA but no RA subfield", function()
     local r, err = dictzip.open(dst)
     T.eq(r, nil)
     assert(err ~= nil, "expected an error message")
+    os.remove(dst)
+end)
+
+T.add("dictzip: rejects RA subfield whose chunk count overruns the header", function()
+    local dst = os.tmpname() .. ".dz"
+    local f = io.open(dst, "wb")
+    f:write("\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\x00")
+    f:write("\x0a\x00")                          -- xlen = 10
+    f:write("RA\x06\x00")                        -- RA subfield, len = 6
+    f:write("\x01\x00\x40\x00\xff\x00")          -- ver 1, chlen 64, chcnt 255 (but no sizes)
+    f:close()
+    local r, err = dictzip.open(dst)
+    T.eq(r, nil)
+    assert(err and err:match("corrupt RA"), "expected corrupt RA error, got: " .. tostring(err))
     os.remove(dst)
 end)

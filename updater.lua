@@ -106,34 +106,62 @@ local function _currentVersion()
     return "0.0.0"
 end
 
-local function _versionLessThan(a, b)
-    local function isBeta(v)
-        return v:lower():find("beta") ~= nil
+-- Splits "6.3.0-beta.1" into core numbers {6,3,0} and a pre-release tag
+-- ("beta.1"). A leading "v" is ignored; build metadata (+...) is dropped.
+local function _splitVersion(v)
+    v = tostring(v or ""):gsub("^[vV]", ""):gsub("%+.*$", "")
+    local core, pre = v:match("^([^%-]*)%-(.*)$")
+    core = core or v
+    local nums = {}
+    for n in core:gmatch("(%d+)") do
+        nums[#nums + 1] = tonumber(n)
     end
+    return nums, pre
+end
 
-    local function parts(v)
-        local t_parts = {}
-        if not v then return t_parts end
-        for n in v:gmatch("(%d+)") do
-            t_parts[#t_parts + 1] = tonumber(n)
+-- Compares dot-separated pre-release identifiers (numbers numerically, other
+-- text alphabetically; numbers sort before text), semver style.
+local function _prereleaseLessThan(pa, pb)
+    local function ids(p)
+        local t = {}
+        for id in p:gmatch("[^%.%-]+") do
+            t[#t + 1] = id
         end
-        return t_parts
+        return t
     end
+    local ia, ib = ids(pa), ids(pb)
+    for i = 1, math.max(#ia, #ib) do
+        local x, y = ia[i], ib[i]
+        if x == nil then return true end
+        if y == nil then return false end
+        local nx, ny = tonumber(x), tonumber(y)
+        if nx and ny then
+            if nx ~= ny then return nx < ny end
+        elseif nx then
+            return true
+        elseif ny then
+            return false
+        elseif x ~= y then
+            return x:lower() < y:lower()
+        end
+    end
+    return false
+end
 
-    local pa, pb = parts(a), parts(b)
-    for i = 1, math.max(#pa, #pb) do
-        local va = pa[i] or 0
-        local vb = pb[i] or 0
+-- True when version a is older than version b. A pre-release (beta, rc, ...)
+-- sorts before the release with the same numeric core.
+local function _versionLessThan(a, b)
+    local na, pa = _splitVersion(a)
+    local nb, pb = _splitVersion(b)
+    for i = 1, math.max(#na, #nb) do
+        local va = na[i] or 0
+        local vb = nb[i] or 0
         if va < vb then return true end
         if va > vb then return false end
     end
-
-    local betaA = isBeta(a)
-    local betaB = isBeta(b)
-    if betaA and not betaB then
-        return true
-    end
-
+    if pa and not pb then return true end
+    if pb and not pa then return false end
+    if pa and pb then return _prereleaseLessThan(pa, pb) end
     return false
 end
 
@@ -380,6 +408,12 @@ local function _unpack(zip_path, dest_dir)
         return arc
     end
 
+    -- True when any path component is ".." (a bare substring test would also
+    -- reject legitimate names such as "foo..lua").
+    local function isUnsafePath(path)
+        return ("/" .. path .. "/"):find("/%.%./") ~= nil or path:sub(1, 1) == "/"
+    end
+
     -- Pass 1: detect the wrapper folder and validate.
     local arc, open_err = openArchive()
     if not arc then return nil, open_err end
@@ -388,6 +422,10 @@ local function _unpack(zip_path, dest_dir)
     for entry in arc:iterate() do
         local p = entry.path
         if p and p ~= "" then
+            if isUnsafePath(p) then
+                arc:close()
+                return nil, "unsafe path in archive: " .. p
+            end
             local first, rest = p:match("^([^/]+)/(.*)$")
             if first then
                 if root == nil then
@@ -421,7 +459,7 @@ local function _unpack(zip_path, dest_dir)
             -- Skip directory entries (libarchive creates parent dirs when
             -- writing files) and refuse paths that try to climb out.
             if rel and rel ~= "" and rel:sub(-1) ~= "/" then
-                if rel:find("..", 1, true) then
+                if isUnsafePath(rel) then
                     extract_err = "unsafe path in archive: " .. rel
                     break
                 end
@@ -453,6 +491,11 @@ local function _tmpZipPath()
 end
 
 local function _applyUpdate(download_url, new_version)
+    -- Never fetch code over plain HTTP (or any non-HTTPS scheme).
+    if type(download_url) ~= "string" or not download_url:lower():match("^https://") then
+        _toast(_("Update failed: the download address is not a secure (https) URL."))
+        return
+    end
     local tmp_zip    = _tmpZipPath()
 
     local progress_msg = _toast(
@@ -523,8 +566,7 @@ local function _applyUpdate(download_url, new_version)
     if ok_tr and Trapper and Trapper.dismissableRunInSubprocess then
         local completed, result = Trapper:dismissableRunInSubprocess(
             doDownloadAndInstall,
-            progress_msg,
-            function(res) handleInstallResult(res) end
+            progress_msg
         )
         if completed and result then
             UIManager:scheduleIn(0.2, function() handleInstallResult(result) end)
@@ -809,8 +851,7 @@ function M._doCheckForUpdates(current, use_beta)
     if ok_tr and Trapper and Trapper.dismissableRunInSubprocess then
         local completed, result = Trapper:dismissableRunInSubprocess(
             function() return _doFetch(use_beta) end,
-            checking_msg,
-            function(res) handleCheckResult(res) end
+            checking_msg
         )
         if completed and result then
             UIManager:scheduleIn(0.2, function() handleCheckResult(result) end)

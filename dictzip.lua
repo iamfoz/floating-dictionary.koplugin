@@ -105,8 +105,18 @@ function M.open(path)
         local si1, si2 = extra:byte(pos, pos + 1)
         local len = u16le(extra, pos + 2)
         if si1 == 82 and si2 == 65 then -- 'R','A'
+            -- RA payload: version, chlen, chcnt, then chcnt u16 chunk sizes.
+            -- Reject truncated/corrupt subfields instead of erroring on nil.
+            if len < 6 or pos + 9 > xlen then
+                f:close()
+                return nil, "corrupt RA subfield: " .. path
+            end
             chlen = u16le(extra, pos + 6)
             local chcnt = u16le(extra, pos + 8)
+            if chlen == 0 or len < 6 + chcnt * 2 or pos + 9 + chcnt * 2 > xlen then
+                f:close()
+                return nil, "corrupt RA subfield: " .. path
+            end
             sizes = {}
             local p = pos + 10
             for i = 1, chcnt do
@@ -159,6 +169,9 @@ function DictZip:_chunk(i) -- 0-based chunk number
     end
     self.f:seek("set", self.offs[i + 1])
     local cdata = self.f:read(self.sizes[i + 1])
+    if not cdata or #cdata < self.sizes[i + 1] then
+        error("truncated dictzip chunk: " .. i)
+    end
     local out = inflate_raw(cdata, self.chlen)
     -- flush-when-full: the whole cache is cleared once it reaches
     -- MAX_CACHED_CHUNKS, rather than evicting a single least-recently-used

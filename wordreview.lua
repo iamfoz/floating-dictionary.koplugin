@@ -721,6 +721,17 @@ function WordReview:getHistoryPath(plugin)
 	return sidecar_dir .. "/" .. self.HISTORY_FILENAME
 end
 
+-- An unreadable history file is moved aside (<path>.corrupt) instead of being
+-- treated as empty and then overwritten by the next save, which would
+-- silently destroy every word saved for the book.
+local function quarantineHistoryFile(path)
+	local backup = path .. ".corrupt"
+	os.remove(backup)
+	if os.rename(path, backup) then
+		logger.warn("WordReview: unreadable history kept as", backup)
+	end
+end
+
 -- Loads { words = { [normalized_word] = { word = "...", count = n, last_ts = n } } }
 -- from disk. Always returns a well-formed table, even if nothing has ever
 -- been saved yet or the file is missing/corrupt (never errors out to callers).
@@ -733,12 +744,14 @@ function WordReview:loadHistory(plugin)
 	local ok, chunk_or_err = pcall(loadfile, path)
 	if not ok or not chunk_or_err then
 		logger.warn("WordReview: failed to load history file:", path, chunk_or_err)
+		quarantineHistoryFile(path)
 		return { words = {} }
 	end
 
 	local ok2, data = pcall(chunk_or_err)
 	if not ok2 or type(data) ~= "table" then
 		logger.warn("WordReview: history file did not evaluate to a table:", path)
+		quarantineHistoryFile(path)
 		return { words = {} }
 	end
 
@@ -783,9 +796,16 @@ function WordReview:saveHistory(plugin, history)
 		logger.warn("WordReview: failed to open history file for writing:", tmp_path, open_err)
 		return false
 	end
-	f:write("return ")
-	f:write(serialized)
-	f:close()
+	local wrote = f:write("return ", serialized)
+	local flushed = f:flush()
+	local closed = f:close()
+	if not (wrote and flushed and closed) then
+		-- Short write (disk full, I/O error): never replace a good history
+		-- file with a truncated one.
+		logger.warn("WordReview: failed to write history file:", tmp_path)
+		os.remove(tmp_path)
+		return false
+	end
 
 	-- Atomic-ish replace: write to a temp file first, then rename over the
 	-- real one, so a crash mid-write never leaves a half-written, unreadable
@@ -890,8 +910,11 @@ function WordReview:pickFromHistory(history)
 	local entries = {}
 	local keys = {}
 	for key, entry in pairs(history.words or {}) do
-		table.insert(entries, entry)
-		table.insert(keys, key)
+		-- words the user marked as mastered are not offered for review
+		if not entry.mastered then
+			table.insert(entries, entry)
+			table.insert(keys, key)
+		end
 	end
 
 	if #entries == 0 then
@@ -1185,12 +1208,15 @@ function WordReview:correctHistoryEntry(plugin, old_key, old_word, resolved_word
 		if old_entry.context and old_entry.context ~= "" and (not existing.context or existing.context == "") then
 			existing.context = old_entry.context
 		end
+		-- merged entry is only mastered if both were
+		existing.mastered = (existing.mastered and old_entry.mastered) or nil
 	else
 		history.words[new_key] = {
 			word = resolved_word,
 			count = old_entry.count,
 			last_ts = old_entry.last_ts,
 			context = old_entry.context,
+			mastered = old_entry.mastered,
 		}
 	end
 
@@ -1383,12 +1409,14 @@ function WordReview:loadHistoryFromPath(path)
 	local ok, chunk_or_err = pcall(loadfile, path)
 	if not ok or not chunk_or_err then
 		logger.warn("WordReview: failed to load history file:", path, chunk_or_err)
+		quarantineHistoryFile(path)
 		return { words = {} }
 	end
 
 	local ok2, data = pcall(chunk_or_err)
 	if not ok2 or type(data) ~= "table" then
 		logger.warn("WordReview: history file did not evaluate to a table:", path)
+		quarantineHistoryFile(path)
 		return { words = {} }
 	end
 
@@ -1429,9 +1457,16 @@ function WordReview:saveHistoryToPath(path, history)
 		logger.warn("WordReview: failed to open history file for writing:", tmp_path, open_err)
 		return false
 	end
-	f:write("return ")
-	f:write(serialized)
-	f:close()
+	local wrote = f:write("return ", serialized)
+	local flushed = f:flush()
+	local closed = f:close()
+	if not (wrote and flushed and closed) then
+		-- Short write (disk full, I/O error): never replace a good history
+		-- file with a truncated one.
+		logger.warn("WordReview: failed to write history file:", tmp_path)
+		os.remove(tmp_path)
+		return false
+	end
 
 	local ok_rename = os.rename(tmp_path, path)
 	if not ok_rename then
