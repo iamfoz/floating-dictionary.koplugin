@@ -106,3 +106,13 @@ T.add("textutil: the order of words with accents", function()
     table.sort(words, function(a, b) return TextUtil.sortKey(a) < TextUtil.sortKey(b) end)
     T.eq(table.concat(words, " "), "dog exit éxito fox łódź lord niño nube œuvre zebra река", "alphabetical")
 end)
+
+T.add("textutil: the marks around a word go, those inside it stay", function()
+    for text, expected in pairs({
+        ["mill,"] = "mill", ["“river”"] = "river", [" (the river) "] = "the river", ["¿río?"] = "río", ["— light…"] = "light",
+        ["couldn’t"] = "couldn’t", ["well-known"] = "well-known", ["the river—which was high—"] = "the river—which was high",
+        ["「川」"] = "川", ["…"] = "", [""] = "",
+    }) do
+        T.eq(TextUtil.trimPunctuation(text), expected, text)
+    end
+end)

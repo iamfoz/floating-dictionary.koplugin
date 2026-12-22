@@ -3578,6 +3578,7 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 	-- this snapshot via restoreSelection rather than relying on it still
 	-- being live.
 	local snapshot = self:rememberSelection(dict_self, word)
+	local selected = snapshot and snapshot.selected_text
 
 	-- Replace any action menu already on screen (e.g. from a previous
 	-- selection) rather than stacking a second one.
@@ -3585,12 +3586,14 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 
 	local plugin = self
 
+	local frame = self.cascade_history[1]
 	local lookup = {
 		word = word,
-		review_word = self:getResolvedLookupWord(word, results),
-		selected = snapshot and snapshot.selected_text,
+		text = self:getPrintedText(dict_self, word, selected),
+		selected = selected,
 		results = results,
 		boxes = boxes,
+		frame = frame and frame.results == results and frame or nil, -- of the card, if it is turned on
 	}
 
 	-- Buttons shown are entirely user-configurable (up to
@@ -3703,7 +3706,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
 		local NetworkMgr = require("ui/network/manager")
 		NetworkMgr:runWhenOnline(function()
 			self:closeActionMenu()
-			self:lookupWikipedia(dict_self, word, lookup.boxes)
+			self:lookupWikipedia(dict_self, lookup.text, lookup.boxes)
 		end)
 		return true
 	elseif action_id == ACTION_TRANSLATE then
@@ -3714,7 +3717,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
 			-- doesn't consume the selection, and the translation viewer is
 			-- a separate popup layered on top, same reasoning as the
 			-- footer's own ACTION_TRANSLATE handling in runAction.
-			self:translateText(word)
+			self:translateText(lookup.text)
 		end)
 		return true
 	end
@@ -3757,9 +3760,9 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
 	elseif action_id == SMALL_MENU_ACTION_ADD_NOTE then
 		return self:addNoteForSelection(dict_self)
 	elseif action_id == ACTION_VOCABULARY then
-		return self:addSelectionToWordReview(lookup.review_word, lookup.selected)
+		return self:addSelectionToWordReview(self:getResolvedLookupWord(lookup), lookup.selected)
 	elseif action_id == ACTION_SEARCH_BOOK then
-		return self:searchBook(dict_self, self:getSearchText(word), self:closeAllCards())
+		return self:searchBook(dict_self, lookup.text, self:closeAllCards())
 	end
 
 	return true
@@ -3803,6 +3806,12 @@ function FloatingDictionary:addSelectionToWordReview(word, selected)
 	word = trim(word or "")
 	if word == "" then
 		return self:notify(_("Nothing to save."))
+	end
+
+	if selected and selected.pos0 and self.ui.paging then
+		-- KOReader looks for the sentence in the page of the last long-press. This
+		-- makes it the page of a highlight that was tapped.
+		pcall(self.ui.document.getWordFromPosition, self.ui.document, selected.pos0)
 	end
 
 	local destination = self:getSaveDestination()
@@ -3966,27 +3975,16 @@ function FloatingDictionary:clearOriginalHighlight(dict_self)
 	end
 end
 
-function FloatingDictionary:getSearchText(word, result)
-	result = result or {}
-	local text = word or result.word or ""
-
-	if type(text) == "table" then
-		text = text.text or text.word or ""
+-- What to search for, to translate or to save: the word that was looked up, or the text as it is printed, if that differs.
+-- For its dictionaries, KOReader takes all dashes and typographic quotation marks out of a selection: "river—which" becomes
+-- "riverwhich", which is nowhere in the book. But "l'eau" is looked up as "eau", which is also the better word to save.
+-- selected: KOReader's selected text, if the word was selected in the book
+function FloatingDictionary:getPrintedText(dict_self, word, selected)
+	local text = util.cleanupSelectedText(selected and selected.text or "")
+	if text:find(word, 1, true) or dict_self:cleanSelection(text) ~= word then -- not that: the reader has changed the word
+		text = word
 	end
-
-	text = tostring(text or "")
-
-	if util and util.stripPunctuation then
-		local ok, stripped = pcall(function()
-			return util.stripPunctuation(text)
-		end)
-
-		if ok and stripped and stripped ~= "" then
-			text = stripped
-		end
-	end
-
-	return trim(text)
+	return TextUtil.trimPunctuation((text:gsub("%s+", " ")))
 end
 
 -- A search in the book ends the look-up. KOReader's windows would hide the places that are found, and take their marks
@@ -4242,7 +4240,8 @@ function FloatingDictionary:lookupWikipedia(dict_self, search_text, boxes, dict_
 	search_text = trim(search_text)
 	if search_text ~= "" and self.ui and self.ui.wikipedia then
 		self:restoreSelection(dict_self)
-		self.ui:handleEvent(Event:new("LookupWikipedia", search_text, false, boxes, false, nil, finish))
+		-- true: it is clean already, and KOReader is not to take its dashes out.
+		self.ui:handleEvent(Event:new("LookupWikipedia", search_text, true, boxes, false, nil, finish))
 		-- KOReader v2024.11 does not take the function yet.
 		local info = debug.getinfo(self.ui.wikipedia.onLookupWikipedia, "u")
 		if info and info.nparams < 7 then
@@ -4483,7 +4482,7 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, lookup,
 		elseif action_id == ACTION_WIKIPEDIA then
 			return self:lookupWikipedia(dict_self, search_text, lookup.boxes, dict_close_callback)
 		elseif action_id == ACTION_VOCABULARY then
-			self:addSelectionToWordReview(self:getWordToSave(search_text, result), lookup.selected)
+			self:addSelectionToWordReview(self:getWordToSave(lookup, result), lookup.selected)
 			self:endLookup(dict_self, dict_close_callback)
 			return true
 		elseif action_id == ACTION_TRANSLATE then
@@ -4550,7 +4549,9 @@ function FloatingDictionary:findEntries(word)
 		end
 	end
 	if #entries == 0 then
-		return nil
+		-- Most dictionaries have "don't", which KOReader makes of the "don’t" of a book when it looks a word up.
+		local plain = word:gsub("’", "'")
+		return plain ~= word and self:findEntries(plain) or nil
 	end
 
 	-- KOReader prepares entries for its window (style sheets, markup in dictionaries of plain text) with a function
@@ -4686,18 +4687,28 @@ function FloatingDictionary:isSameWord(word, result)
 end
 
 -- The word to save for a lookup: the headword of its entry ("river" for
--- "rivers"), so that a review finds the same entry again; the word itself when
--- the entry is about another word.
-function FloatingDictionary:getWordToSave(word, result)
-	word = self:getSearchText(word)
-	local headword = result and result.word and self:isSameWord(word, result) and self:getSearchText(result.word)
-	return headword and headword ~= "" and headword or word
+-- "rivers"), as the dictionary writes it, so that a review finds the same entry
+-- again; what was looked up when the entry is about another word.
+function FloatingDictionary:getWordToSave(lookup, result)
+	if result and result.word and self:isSameWord(lookup.word, result) then
+		-- Some dictionaries number the words that are spelt alike: "light(1)", "light(2)".
+		local headword = trim((result.word:gsub("%s*%(%d+%)%s*$", "")))
+		if headword ~= "" then
+			return headword
+		end
+	end
+	return lookup.text
 end
 
--- The same for a whole lookup: from the entry that the card shows first.
-function FloatingDictionary:getResolvedLookupWord(word, results)
-	local entries = buildPreviewResults(results, word, self:getDictionaryRankMap())
-	return self:getWordToSave(word, entries[1] and entries[1].result)
+-- The same for the small menu: from the entry that the card shows, or would show
+-- first if it is turned off.
+function FloatingDictionary:getResolvedLookupWord(lookup)
+	local result = lookup.frame and lookup.frame.result
+	if not result then
+		local entries = buildPreviewResults(lookup.results, lookup.word, self:getDictionaryRankMap())
+		result = entries[1] and entries[1].result
+	end
+	return self:getWordToSave(lookup, result)
 end
 
 local function normalizeResultIndex(index, count)
@@ -4762,6 +4773,7 @@ function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, d
 
 	local frame = {
 		word = word,
+		text = self:getPrintedText(dict_self, word, selected),
 		results = results,
 		boxes = boxes,
 		link = link,
@@ -4994,7 +5006,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		top.index = current_index -- to find it again when going back in the trail
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
-		local search_text = self:getSearchText(word, result)
+		local search_text = top.text
+		top.result = result
 
 		-- Kindle style only: the fixed "Dictionary | <buttons>" tab row from the
 		-- reference screenshot -- see Card.kindle_tabs and

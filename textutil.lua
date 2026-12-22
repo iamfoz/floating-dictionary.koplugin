@@ -210,6 +210,19 @@ function TextUtil.mark(sentence, word, mark)
 	return table.concat(parts) .. rest
 end
 
+--- A text without the punctuation and the spaces at both ends: “The river,” he said. as The river,” he said
+function TextUtil.trimPunctuation(text)
+	local chars = chars_of(text)
+	local first, last = 1, #chars
+	while first <= last and not isInsideWord(chars[first]) do
+		first = first + 1
+	end
+	while last > first and not isInsideWord(chars[last]) do
+		last = last - 1
+	end
+	return table.concat(chars, "", first, last)
+end
+
 --- The sentence that a word stands in, exactly as it is printed.
 -- @string before the text in front of the word
 -- @string word the word itself
