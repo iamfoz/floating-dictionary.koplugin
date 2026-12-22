@@ -2,8 +2,8 @@
 FastDict: multi-dictionary lookup orchestration.
 
 Scans dictionary directories for .ifo files, opens them with stardict.lua,
-and answers batched exact lookups with the same dictionary filtering and
-ordering semantics as KOReader's sdcv invocation (-u bookname options).
+and answers batched lookups with the same dictionary filtering and ordering
+semantics as KOReader's sdcv invocation (-u bookname options).
 
 Pure LuaJIT; no unconditional KOReader dependencies.
 ]]
@@ -15,7 +15,9 @@ if not ok_lfs then
     ok_lfs, lfs = pcall(require, "lfs")
 end
 
-local M = {}
+local M = {
+    similar_forms = stardict.similar_forms,
+}
 
 local Engine = {}
 Engine.__index = Engine
@@ -33,7 +35,9 @@ local function find_ifos(dir, out)
         local mode = lfs.attributes(dir, "mode")
         if mode ~= "directory" then return end
         for name in lfs.dir(dir) do
-            if name ~= "." and name ~= ".." and not name:match("^%.") then
+            -- KOReader's sdcv leaves out hidden files and the pictures and
+            -- sounds of a dictionary, too.
+            if name ~= "res" and not name:match("^%.") then
                 local path = dir .. "/" .. name
                 local m = lfs.attributes(path, "mode")
                 if m == "directory" then
@@ -47,7 +51,8 @@ local function find_ifos(dir, out)
         -- desktop test fallback without lfs. %q is Lua quoting (adequate
         -- here for test-only use); -not -path '*/.*' also excludes a root
         -- dir that itself lives under a dot-directory.
-        local p = io.popen(string.format("find %q -name '*.ifo' -not -path '*/.*' 2>/dev/null", dir))
+        local p = io.popen(string.format(
+            "find %q -name '*.ifo' -not -path '*/.*' -not -path '*/res/*' 2>/dev/null", dir))
         if p then
             for line in p:lines() do out[#out + 1] = line end
             p:close()
@@ -56,8 +61,12 @@ local function find_ifos(dir, out)
 end
 
 function Engine:load()
+    for _, d in ipairs(self.dicts or {}) do
+        d:close()
+    end
     self.dicts = {}
-    self.by_name = {}
+    self.by_name = {} -- lists: two dictionaries can have the same name
+    self.unknown_names = {}
     for _, dir in ipairs(self.dict_dirs) do
         local ifos = {}
         find_ifos(dir, ifos)
@@ -66,83 +75,110 @@ function Engine:load()
         table.sort(ifos)
         for _, ifo in ipairs(ifos) do
             local d = stardict.open(ifo, self.cache_dir)
-            if d then
+            -- sdcv does not load a dictionary without a name either.
+            if d and d.bookname and d.bookname ~= "" then
                 self.dicts[#self.dicts + 1] = d
-                if d.bookname and not self.by_name[d.bookname] then
-                    self.by_name[d.bookname] = d
-                end
+                self.by_name[d.bookname] = self.by_name[d.bookname] or {}
+                table.insert(self.by_name[d.bookname], d)
             end
         end
     end
+end
+
+-- The dictionaries to ask, in order. A name that is not known yet belongs to a
+-- dictionary that was installed after the folders were read.
+function Engine:_ordered_dicts(dict_names)
+    if not self.dicts then
+        self:load()
+    end
+    if not dict_names or #dict_names == 0 then
+        return self.dicts
+    end
+    for _, name in ipairs(dict_names) do
+        if not self.by_name[name] and not self.unknown_names[name] then
+            self:load()
+            for _, unknown in ipairs(dict_names) do
+                self.unknown_names[unknown] = not self.by_name[unknown] or nil
+            end
+            break
+        end
+    end
+    local order, seen = {}, {}
+    for _, name in ipairs(dict_names) do
+        for _, d in ipairs(not seen[name] and self.by_name[name] or {}) do
+            order[#order + 1] = d
+        end
+        seen[name] = true
+    end
+    return order
 end
 
 -- Words sdcv would route to regex/fuzzy/data lookup instead of simple lookup
 -- (analyze_query): leading '/' or '|', any '*', '?' or '\'.
-local function is_special(word)
+function M.is_special_query(word)
     return word:sub(1, 1) == "/" or word:sub(1, 1) == "|"
         or word:find("[*?\\]") ~= nil
 end
 
---- Batched exact lookup.
+--- Batched lookup.
 -- @param words array of query strings
 -- @param dict_names optional array of booknames (KOReader's enabled dicts, in
 --   priority order); nil or empty = all dictionaries, like sdcv without -u.
--- @return results[i] = array of {dict, word, definition} for words[i],
---   or nil, reason when this call must be answered by sdcv instead.
-function Engine:lookup_words(words, dict_names)
+-- @param similar whether a dictionary without the word is asked for its other
+--   forms ("rivers" finds "river"), like sdcv without --exact-search. Words that
+--   only look alike are never searched here.
+-- @return results[i] = array of {dict, word, definition} for words[i], and an
+--   array with the names of the dictionaries that only sdcv can read; or nil,
+--   reason when sdcv has to answer the whole call.
+function Engine:lookup_words(words, dict_names, similar)
     for _, w in ipairs(words) do
-        if is_special(w) then
+        if M.is_special_query(w) then
             return nil, "special query syntax: " .. w
         end
     end
-    if not self.dicts then
-        self:load()
-    end
+    local order = self:_ordered_dicts(dict_names)
     if #self.dicts == 0 then
         return nil, "no dictionaries found"
     end
-    local order = {}
-    if dict_names and #dict_names > 0 then
-        for _, name in ipairs(dict_names) do
-            local d = self.by_name[name]
-            if d then -- unknown names are skipped, like sdcv's unknown -u
-                if not d.supported then
-                    return nil, "unsupported dictionary enabled: " .. name
-                end
-                order[#order + 1] = d
-            end
-        end
-    else
-        -- Deliberate deviation from sdcv: sdcv is invoked once per dict dir
-        -- (all data/dict results precede data/dict_ext per word) and queries
-        -- same-bookname duplicates in both dirs, while the engine merges
-        -- dirs, orders strictly by dict_names priority, and first-wins on
-        -- duplicate booknames.
-        for _, d in ipairs(self.dicts) do
-            if not d.supported then
-                return nil, "unsupported dictionary present: " .. (d.bookname or d.ifo_path)
-            end
-            order[#order + 1] = d
-        end
-    end
+
     local all = {}
     for wi, word in ipairs(words) do
-        local per = {}
+        local per, forms = {}, nil
+        local similar_forms = similar and function()
+            forms = forms or stardict.similar_forms(word)
+            return forms
+        end
         for _, d in ipairs(order) do
-            local ok, entries = pcall(d.lookup, d, word)
-            if not ok then
-                -- quarantine this dictionary and let sdcv answer the call
-                d.supported = false
-                d.unsupported_reason = "lookup error: " .. tostring(entries)
-                return nil, "dictionary failed, deferring to sdcv: " .. tostring(entries)
-            end
-            for _, r in ipairs(entries) do
+            for _, r in ipairs(d.supported and self:_lookup(d, word, similar_forms) or {}) do
                 per[#per + 1] = { dict = d.bookname, word = r.word, definition = r.definition }
             end
         end
         all[wi] = per
     end
-    return all
+
+    local unread, seen = {}, {}
+    for _, d in ipairs(order) do
+        if not d.supported and not seen[d.bookname] then
+            seen[d.bookname] = true
+            unread[#unread + 1] = d.bookname
+        end
+    end
+    return all, unread
+end
+
+function Engine:_lookup(d, word, similar_forms)
+    local ok, entries = pcall(d.lookup, d, word, similar_forms)
+    if not ok then
+        -- Perhaps only our own index file is damaged.
+        d:drop_index()
+        ok, entries = pcall(d.lookup, d, word, similar_forms)
+    end
+    if not ok then
+        d.supported, d.unsupported_reason = false, "lookup error: " .. tostring(entries)
+        d:close()
+        return nil
+    end
+    return entries
 end
 
 --- Build (or load) sidecar caches for every supported dictionary.
@@ -166,18 +202,12 @@ function Engine:build_all()
 end
 
 --- Delete sidecar caches and rebuild from scratch, re-scanning dictionaries
--- (this also clears any quarantine from transient lookup failures).
+-- (this also gives those that failed another chance).
 function Engine:rebuild_all()
-    if not self.dicts then
-        self:load()
-    end
+    self:load()
     for _, d in ipairs(self.dicts) do
-        d:close()
-        d.ready = false
-        os.remove(d:cache_path())
+        d:drop_index()
     end
-    self.dicts = nil
-    self.by_name = nil
     return self:build_all()
 end
 

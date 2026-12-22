@@ -1,15 +1,16 @@
 --[[--
 FastDict: StarDict dictionary reader with sidecar offset caches.
 
-Replicates the exact-search behavior of sdcv 0.5.5 (Dict::Lookup +
-libwrapper parse_data): binary search over .syn and .idx with
-stardict_strcmp, definitions formatted per sametypesequence.
+Replicates the search behavior of sdcv 0.5.5 (Dict::Lookup,
+Libs::LookupSimilarWord + libwrapper parse_data): binary search over .syn and
+.idx with stardict_strcmp, definitions formatted per field type.
 
 Pure LuaJIT + FFI; no unconditional KOReader dependencies.
 ]]
 
 local ffi = require("ffi")
 local dictzip = require("dictzip")
+local TextUtil = require("textutil")
 
 local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
 if not ok_lfs then
@@ -59,6 +60,106 @@ function M.cmp(a, b)
     return a < b and -1 or 1
 end
 
+-- "running" minus "ing" is "runn": the form to try first is "run".
+local function undoubled(base)
+    if #base > 3 and base:sub(-1) == base:sub(-2, -2)
+        and not base:find("[AEIOUaeiou].$") and base:find("[AEIOUaeiou]..$") then
+        return base:sub(1, -2)
+    end
+end
+
+--- The forms sdcv also tries, in its order, in a dictionary that does not have
+-- the word itself (Libs::LookupSimilarWord): other capitals first, then the
+-- word without an English ending.
+function M.similar_forms(word)
+    local forms, seen = {}, { [word] = true }
+    local function add(form)
+        if not seen[form] then
+            seen[form] = true
+            forms[#forms + 1] = form
+        end
+    end
+    local chars = TextUtil.chars(word)
+    if #chars == 0 then
+        return forms
+    end
+    add(TextUtil.lower(word))
+    add(TextUtil.upper(word))
+    add(TextUtil.upper(chars[1]) .. TextUtil.lower(table.concat(chars, "", 2)))
+    if word:find("[\128-\255]") then
+        return forms
+    end
+
+    local starts_upper = word:find("^%u") ~= nil
+    local function try(form, ending_is_upper)
+        add(form)
+        if ending_is_upper or starts_upper then
+            add(form:lower())
+        end
+    end
+    -- Whether the word is longer than `length` and ends in `ending`, all of it
+    -- in lower case or all of it in capitals (the second value).
+    local function ends_in(ending, length)
+        local tail = word:sub(-#ending)
+        local is_upper = tail == ending:upper()
+        return #word > length and (is_upper or tail == ending), is_upper
+    end
+    -- Without its last `count` letters; "running" as "run" before "runn".
+    local function cut(count, is_upper, letter)
+        local base = word:sub(1, -count - 1)
+        if letter then
+            base = base .. (is_upper and letter:upper() or letter)
+        end
+        try(base, is_upper)
+    end
+    local function cut_doubled(count, is_upper)
+        local base = undoubled(word:sub(1, -count - 1))
+        if base then
+            try(base, is_upper)
+        end
+        cut(count, is_upper)
+    end
+
+    local s, s_upper = ends_in("s", 1)
+    local ed, ed_upper = ends_in("ed", 1)
+    if s or ed then
+        cut(1, s and s_upper or ed and ed_upper)
+    end
+    local found, is_upper = ends_in("ly", 2)
+    if found then
+        cut_doubled(2, is_upper)
+    end
+    found, is_upper = ends_in("ing", 3)
+    if found then
+        cut_doubled(3, is_upper)
+        cut(3, is_upper, "e")
+    end
+    found, is_upper = ends_in("es", 3)
+    if found and word:find(is_upper and "[SXO]ES$" or "[sxo]es$")
+        or found and #word > 4 and word:find(is_upper and "[CS]HES$" or "[cs]hes$") then
+        cut(2, is_upper)
+    end
+    found, is_upper = ends_in("ed", 3)
+    if found then
+        cut_doubled(2, is_upper)
+    end
+    for _, ending in ipairs({ "ied", "ies" }) do
+        found, is_upper = ends_in(ending, 3)
+        if found then
+            cut(3, is_upper, "y")
+        end
+    end
+    found, is_upper = ends_in("er", 2)
+    if found then
+        cut(2, is_upper)
+    end
+    found, is_upper = ends_in("est", 3)
+    if found then
+        cut(3, is_upper)
+    end
+    return forms
+end
+
 function M.parse_ifo(path)
     local f = io.open(path, "rb")
     if not f then
@@ -80,34 +181,63 @@ end
 local Dict = {}
 Dict.__index = Dict
 
+-- The field types whose content sdcv prints. It skips the ones in capitals
+-- (sounds, pictures), and reads the rest wrongly: those are left to it.
 local SUPPORTED_TYPES = { h = true, m = true, w = true, l = true,
                           g = true, x = true, t = true, k = true, y = true }
 
-function M.open(ifo_path, fallback_cache_dir)
-    local info, err = M.parse_ifo(ifo_path)
+-- Without a sametypesequence every field of an entry names its own type.
+local function unsupported_type(sequence)
+    for t in (sequence or ""):gmatch("[^%u]") do
+        if not SUPPORTED_TYPES[t] then
+            return t
+        end
+    end
+end
+
+-- Identifies the files of a dictionary: they change when it is updated.
+function Dict:_stamp()
+    local stamp = {}
+    for _, ext in ipairs({ ".ifo", ".idx", ".syn", ".dict.dz", ".dict" }) do
+        local size, mtime = file_stat(self.base .. ext)
+        stamp[#stamp + 1] = size and size .. "/" .. mtime or "-"
+    end
+    return table.concat(stamp, " ")
+end
+
+function Dict:_read_ifo()
+    local info, err = M.parse_ifo(self.ifo_path)
     if not info then
         return nil, err
     end
+    self.info = info
+    self.bookname = info.bookname
+    self.wordcount = tonumber(info.wordcount) or 0
+    self.synwordcount = tonumber(info.synwordcount) or 0
+    self.sametypesequence = info.sametypesequence ~= "" and info.sametypesequence or nil
+    self.unsupported_reason = nil
+    if not self.bookname or self.bookname == "" then
+        self.unsupported_reason = "missing bookname"
+    elseif info.idxoffsetbits == "64" then
+        self.unsupported_reason = "64-bit idx offsets"
+    elseif unsupported_type(self.sametypesequence) then
+        self.unsupported_reason = "unsupported sametypesequence: " .. self.sametypesequence
+    elseif file_stat(self.base .. ".idx.gz") or not file_stat(self.base .. ".idx") then
+        self.unsupported_reason = "no plain .idx file"
+    end
+    self.supported = self.unsupported_reason == nil
+    return true
+end
+
+function M.open(ifo_path, fallback_cache_dir)
     local d = setmetatable({
         ifo_path = ifo_path,
         base = (ifo_path:gsub("%.ifo$", "")),
-        info = info,
-        bookname = info.bookname,
-        wordcount = tonumber(info.wordcount) or 0,
-        synwordcount = tonumber(info.synwordcount) or 0,
-        sametypesequence = info.sametypesequence,
         fallback_cache_dir = fallback_cache_dir,
-        supported = true,
     }, Dict)
-    if not d.bookname or d.bookname == "" then
-        d.supported, d.unsupported_reason = false, "missing bookname"
-    elseif info.idxoffsetbits == "64" then
-        d.supported, d.unsupported_reason = false, "64-bit idx offsets"
-    elseif not d.sametypesequence or not SUPPORTED_TYPES[d.sametypesequence] then
-        d.supported, d.unsupported_reason = false,
-            "unsupported sametypesequence: " .. tostring(d.sametypesequence)
-    elseif not file_stat(d.base .. ".idx") then
-        d.supported, d.unsupported_reason = false, "no plain .idx file"
+    local ok, err = d:_read_ifo()
+    if not ok then
+        return nil, err
     end
     return d
 end
@@ -293,8 +423,16 @@ local function plain_reader(path)
 end
 
 function Dict:ensure_index()
+    local stamp = self:_stamp()
     if self.ready then
-        return true
+        if stamp == self.stamp then
+            return true
+        end
+        self:close()
+        local ok, err = self:_read_ifo()
+        if not ok then
+            return nil, err
+        end
     end
     if not self.supported then
         return nil, "unsupported dictionary: " .. tostring(self.unsupported_reason)
@@ -331,8 +469,14 @@ function Dict:ensure_index()
             return nil, "sidecar cache unreadable after build: " .. self:cache_path()
         end
     end
-    self.ready = true
+    self.ready, self.stamp = true, stamp
     return true
+end
+
+--- Forget the index, so that the next lookup builds it anew.
+function Dict:drop_index()
+    self:close()
+    os.remove(self:cache_path())
 end
 
 function Dict:close()
@@ -386,22 +530,49 @@ local function xdxf2text(p)
 end
 M._xdxf2text = xdxf2text -- exposed for tests
 
---- Format a raw .dict payload the way sdcv's parse_data renders it in JSON mode.
-function Dict:_format(payload)
-    local t = self.sametypesequence
-    local seg = payload:match("^[^%z]*") -- sdcv reads with strlen()
-    if #seg == 0 then
+-- One field the way sdcv's parse_data renders it in JSON mode.
+local function format_field(t, text)
+    if text == "" or not SUPPORTED_TYPES[t] then
         return ""
-    end
-    if t == "x" or t == "g" then
-        return "\n" .. xdxf2text(seg)
+    elseif t == "x" or t == "g" then
+        return "\n" .. xdxf2text(text)
     elseif t == "t" then
-        return "\n[" .. seg .. "]"
+        return "\n[" .. text .. "]"
     elseif t == "k" or t == "y" then
-        return seg
-    else -- h, m, w, l
-        return "\n" .. seg
+        return text
     end
+    return "\n" .. text -- h, m, w, l
+end
+
+--- Format a raw .dict payload: its fields one after the other. A field ends
+-- with a NUL, or starts with its length when its type is a capital; the last
+-- one of a sametypesequence has neither.
+function Dict:_format(payload)
+    local sequence, out = self.sametypesequence, {}
+    local pos, index = 1, 0
+    while pos <= #payload do
+        index = index + 1
+        local t
+        if sequence then
+            if index > #sequence then break end
+            t = sequence:sub(index, index)
+        else
+            t = payload:sub(pos, pos)
+            pos = pos + 1
+        end
+        local is_last = sequence and index == #sequence
+        if t:find("%u") then
+            if is_last or pos + 3 > #payload then break end
+            local a, b, c, d = payload:byte(pos, pos + 3)
+            pos = pos + 4 + ((a * 256 + b) * 256 + c) * 256 + d
+        else
+            local nul = payload:find("\0", pos, true)
+            out[#out + 1] = format_field(t, payload:sub(pos, (nul or 0) - 1))
+            if not nul or is_last then break end
+            pos = nul + 1
+        end
+    end
+    return table.concat(out)
 end
 
 function Dict:_read_range(f, from, to)
@@ -455,13 +626,8 @@ local function bsearch(n, getword, word)
     return nil
 end
 
---- Exact lookup, replicating sdcv's Dict::Lookup + SimpleLookup rendering.
--- @return array of { word = idx headword, definition = formatted text }
-function Dict:lookup(word)
-    local ok, err = self:ensure_index()
-    if not ok then
-        error(err)
-    end
+-- The .idx entries for a word, found by its headword or by a synonym.
+function Dict:_find(word)
     local hits, seen = {}, {}
     if self.n_syn and self.n_syn > 0 then
         local first, last = bsearch(self.n_syn,
@@ -487,6 +653,28 @@ function Dict:lookup(word)
         end
     end
     table.sort(hits)
+    return hits
+end
+
+--- Lookup, replicating sdcv's Dict::Lookup + SimpleLookup rendering.
+-- @param similar_forms optional function that returns the forms to try, one
+--   after the other, when the dictionary does not have the word itself (what
+--   sdcv does unless it is run with --exact-search)
+-- @return array of { word = idx headword, definition = formatted text }
+function Dict:lookup(word, similar_forms)
+    local ok, err = self:ensure_index()
+    if not ok then
+        error(err)
+    end
+    local hits = self:_find(word)
+    if #hits == 0 and similar_forms then
+        for _, form in ipairs(similar_forms()) do
+            hits = self:_find(form)
+            if #hits > 0 then
+                break
+            end
+        end
+    end
     local results = {}
     for _, i in ipairs(hits) do
         local w, off, size = self:_idx_entry(i)

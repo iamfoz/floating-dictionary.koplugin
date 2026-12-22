@@ -1,0 +1,557 @@
+-- KOReader user patch that runs one scenario inside the real app. Installed by run.py; see README.md.
+-- A scenario file returns function(t); it runs as a coroutine under the live UIManager loop.
+local ffi = require("ffi")
+local Device = require("device")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
+local SDL = require("ffi/SDL3").SDL
+local UIManager = require("ui/uimanager")
+local Screen = Device.screen
+
+pcall(ffi.cdef, "bool SDL_PushEvent(union SDL_Event *event);")
+pcall(ffi.cdef, "uint64_t SDL_GetTicksNS(void);")
+
+local OUT = os.getenv("FD_OUT")
+local report = io.open(OUT .. "/report.txt", "a")
+report:setvbuf("line")
+local function rep(...)
+    local parts = {}
+    for i = 1, select("#", ...) do
+        parts[i] = tostring((select(i, ...)))
+    end
+    report:write(table.concat(parts, " "), "\n")
+end
+
+-- run: 1 for the first start of KOReader, 2 for the restart of a scenario marked --@runs 2, and so on
+local t = { checks = 0, fails = 0, run = tonumber(os.getenv("FD_RUN") or "1"), out = OUT }
+
+function t:log(...)
+    rep("LOG ", ...)
+end
+
+function t:check(cond, msg)
+    self.checks = self.checks + 1
+    if not cond then
+        self.fails = self.fails + 1
+    end
+    rep(cond and "OK  " or "FAIL", msg)
+    return cond
+end
+
+function t:eq(got, want, msg)
+    if got ~= want then
+        msg = string.format("%s -- got %s, want %s", msg, tostring(got), tostring(want))
+    end
+    return self:check(got == want, msg)
+end
+
+-- Time -------------------------------------------------------------------------
+
+local co
+local function resume(...)
+    local ok, err = coroutine.resume(co, ...)
+    if not ok then
+        rep("FAIL driver:", err)
+    end
+end
+
+function t:wait(seconds)
+    UIManager:scheduleIn(seconds or 0.3, resume)
+    coroutine.yield()
+end
+
+-- Waits until fn() returns something truthy, and returns it (nil after the timeout).
+function t:wait_for(fn, timeout)
+    local waited = 0
+    repeat
+        local value = fn()
+        if value then
+            return value
+        end
+        self:wait(0.1)
+        waited = waited + 0.1
+    until waited > (timeout or 5)
+end
+
+-- Input: real SDL events, so KOReader's own gesture detector does the work ------
+
+local function push(kind, x, y)
+    local ev = ffi.new("union SDL_Event")
+    if kind == "move" then
+        ev.type = SDL.SDL_EVENT_MOUSE_MOTION
+        ev.motion.x, ev.motion.y = x, y
+        ev.motion.timestamp = SDL.SDL_GetTicksNS()
+    else
+        ev.type = kind == "down" and SDL.SDL_EVENT_MOUSE_BUTTON_DOWN or SDL.SDL_EVENT_MOUSE_BUTTON_UP
+        ev.button.button = 1
+        ev.button.x, ev.button.y = x, y
+        ev.button.down = kind == "down"
+        ev.button.clicks = 1
+        ev.button.timestamp = SDL.SDL_GetTicksNS()
+    end
+    if not SDL.SDL_PushEvent(ev) then
+        rep("LOG  SDL_PushEvent failed")
+    end
+end
+
+-- Accepts x, y or a box (its centre is used).
+local function xy(a, b)
+    if type(a) == "table" then
+        return a.x + (a.w or 0) / 2, a.y + (a.h or 0) / 2
+    end
+    return a, b
+end
+
+-- While a hold timer is pending KOReader's input loop runs no scheduled task, so a
+-- quick touch has to be queued in one go: waiting between "down" and "up" makes a hold.
+function t:tap(a, b)
+    local x, y = xy(a, b)
+    push("down", x, y)
+    push("up", x, y)
+    self:wait(0.45)
+end
+
+function t:hold(a, b, seconds)
+    if type(a) == "table" then
+        seconds = b
+    end
+    local x, y = xy(a, b)
+    push("down", x, y)
+    self:wait(seconds or 0.8)
+    push("up", x, y)
+    self:wait(0.5)
+end
+
+-- Long-press on box a, drag to box b, lift.
+function t:hold_drag(a, b)
+    local x1, y1 = xy(a)
+    local x2, y2 = xy(b)
+    push("down", x1, y1)
+    self:wait(0.8)
+    for i = 1, 8 do
+        push("move", x1 + (x2 - x1) * i / 8, y1 + (y2 - y1) * i / 8)
+        self:wait(0.05)
+    end
+    self:wait(0.2)
+    push("up", x2, y2)
+    self:wait(0.6)
+end
+
+function t:swipe(x1, y1, x2, y2)
+    push("down", x1, y1)
+    for i = 1, 6 do
+        push("move", x1 + (x2 - x1) * i / 6, y1 + (y2 - y1) * i / 6)
+    end
+    push("up", x2, y2)
+    self:wait(0.6)
+end
+
+-- Sends a key press by KOReader key name, e.g. "RPgFwd", "Back".
+function t:key(name)
+    local Key = require("device/key")
+    UIManager:sendEvent(Event:new("KeyPress", Key:new(name, {})))
+    self:wait(0.3)
+end
+
+function t:event(name, ...)
+    UIManager:sendEvent(Event:new(name, ...))
+    self:wait(0.2)
+end
+
+function t:broadcast(name, ...)
+    UIManager:broadcastEvent(Event:new(name, ...))
+    self:wait(0.2)
+end
+
+-- Looking at the app -------------------------------------------------------------
+
+function t:shot(name)
+    UIManager:forceRePaint()
+    local path = OUT .. "/" .. name .. ".png"
+    os.remove(path)
+    Screen:shot(path)
+    rep("SHOT", path)
+end
+
+function t:ui()
+    return require("apps/reader/readerui").instance
+end
+
+function t:fm()
+    return require("apps/filemanager/filemanager").instance
+end
+
+function t:plugin()
+    local host = self:ui() or self:fm()
+    return host and host.floatingdictionary
+end
+
+-- The dictionary card on top, and what it shows.
+function t:card()
+    return self:plugin().current_popup
+end
+
+function t:card_shows(text)
+    local card = self:card()
+    return card ~= nil and card.html_body:find(text, 1, true) ~= nil
+end
+
+-- The headword of the card on top.
+function t:card_word()
+    local card = self:card()
+    return card and card.html_body:match('class="floatingdictionary%-word">([^<]*)')
+end
+
+-- The dictionary the card names, without its "1/3" counter.
+function t:card_dictionary()
+    local card = self:card()
+    local name = card and card.html_body:match('class="floatingdictionary%-meta">([^<]*)')
+    return name and (name:gsub(" · %d+/%d+$", ""))
+end
+
+-- Screen box of the nth link in the definition shown by the card.
+function t:link_box(nth)
+    local box = self:card().htmlwidget.htmlbox_widget
+    local page = box.document:openPage(box.page_number)
+    local link = page:getPageLinks()[nth or 1]
+    page:close()
+    return link and Geom:new{
+        x = box.dimen.x + link.x0, y = box.dimen.y + link.y0, w = link.x1 - link.x0, h = link.y1 - link.y0,
+    }
+end
+
+function t:small_menu()
+    return self:plugin().action_menu_popup
+end
+
+-- The words saved in the open book, by their key.
+function t:saved_words()
+    local file = require("docsettings"):getSidecarDir(self:ui().document.file) .. "/wordreview_history.lua"
+    return require("libs/libkoreader-lfs").attributes(file) and dofile(file).words or {}
+end
+
+function t:n_windows()
+    return #UIManager._window_stack
+end
+
+-- How many entries of the window stack show a widget that is already in it.
+function t:n_duplicate_windows()
+    local seen, n = {}, 0
+    for _, window in ipairs(UIManager._window_stack) do
+        if seen[window.widget] then
+            n = n + 1
+        end
+        seen[window.widget] = true
+    end
+    return n
+end
+
+function t:top()
+    return UIManager._window_stack[#UIManager._window_stack].widget
+end
+
+local CHILD_KEYS = {
+    "widget", "content", "container", "movable", "movable_container", "frame", "layout_widget", "item_group",
+    "main_content", "htmlbox_widget", "text_widget", "label_widget", "label_container", "button_table", "title_bar",
+    "card", "menu_frame",
+}
+
+-- Depth-first walk; fn(widget, ancestors) returning true stops it.
+local function walk(w, fn, seen, chain)
+    if type(w) ~= "table" or seen[w] or #chain > 40 then
+        return
+    end
+    seen[w] = true
+    if fn(w, chain) then
+        return w
+    end
+    chain[#chain + 1] = w
+    for i = 1, #w do
+        local found = walk(w[i], fn, seen, chain)
+        if found then
+            return found
+        end
+    end
+    for _, key in ipairs(CHILD_KEYS) do
+        local child = rawget(w, key)
+        local found = type(child) == "table" and walk(child, fn, seen, chain)
+        if found then
+            return found
+        end
+    end
+    chain[#chain] = nil
+end
+
+function t:walk(root, fn)
+    return walk(root, fn, {}, {})
+end
+
+local function on_screen(d)
+    return type(d) == "table" and d.x and d.y and (d.w or 0) > 0 and (d.h or 0) > 0
+end
+
+-- The area to touch for a widget: its own box if it takes gestures, else its nearest ancestor that does.
+local function tap_box(w, chain)
+    if on_screen(w.dimen) and (w.ges_events or w.callback) then
+        return w.dimen, w
+    end
+    for i = #chain, 1, -1 do
+        local a = chain[i]
+        if on_screen(a.dimen) and ((a.ges_events and next(a.ges_events)) or a.callback) then
+            return a.dimen, a
+        end
+    end
+    if on_screen(w.dimen) then
+        return w.dimen, w
+    end
+end
+
+-- Every string on screen, topmost window first: { text =, box =, widget =, level = }.
+function t:texts(only_top)
+    local out = {}
+    for i = #UIManager._window_stack, 1, -1 do
+        self:walk(UIManager._window_stack[i].widget, function(w, chain)
+            local text = rawget(w, "text")
+            if type(text) ~= "string" or text == "" then
+                return
+            end
+            local box, owner = tap_box(w, chain)
+            local last = out[#out]
+            if last and last.text == text and last.level == i and last.owner == owner then
+                return -- a button and its own label
+            end
+            out[#out + 1] = {
+                text = text,
+                box = box and Geom:new{ x = box.x, y = box.y, w = box.w, h = box.h },
+                owner = owner,
+                widget = w,
+                level = i,
+            }
+        end)
+        if only_top then
+            break
+        end
+    end
+    return out
+end
+
+-- nth string matching a Lua pattern
+function t:find_text(pattern, nth, only_top)
+    local n = 0
+    for _, entry in ipairs(self:texts(only_top)) do
+        if entry.text:find(pattern) then
+            n = n + 1
+            if n == (nth or 1) then
+                return entry
+            end
+        end
+    end
+end
+
+function t:tap_text(pattern, nth)
+    local entry = self:find_text(pattern, nth)
+    if not (entry and entry.box) then
+        return self:check(false, "nothing to tap that reads " .. pattern)
+    end
+    self:tap(entry.box)
+    return true
+end
+
+-- Taps a button in the footer of the card by its action, e.g. "translate".
+function t:tap_action(id)
+    local button = self:walk(self:card(), function(w)
+        return rawget(w, "action_id") == id
+    end)
+    if self:check(button, "the card has a button for " .. id) then
+        self:tap(button.dimen)
+    end
+end
+
+function t:hold_text(pattern, nth)
+    local entry = self:find_text(pattern, nth)
+    if not (entry and entry.box) then
+        return self:check(false, "nothing to long-press that reads " .. pattern)
+    end
+    self:hold(entry.box)
+    return true
+end
+
+function t:dump_texts(tag)
+    for _, e in ipairs(self:texts()) do
+        rep("TEXT", tag or "", "L" .. e.level,
+            e.box and string.format("@%d,%d %dx%d", e.box.x, e.box.y, e.box.w, e.box.h) or "@?", "[" .. e.text:sub(1, 90) .. "]")
+    end
+end
+
+-- Screen box of the nth occurrence of a word on the current page (EPUB, PDF, DjVu...).
+function t:word_box(word, nth)
+    local ui = self:ui()
+    local seen, found = {}, 0
+    local w, h = Screen:getWidth(), Screen:getHeight()
+    local step_x, step_y = math.max(6, math.floor(w / 110)), math.max(6, math.floor(h / 160))
+    for y = 4, h - 4, step_y do
+        for x = 4, w - 4, step_x do
+            local pos = ui.view:screenToPageTransform(Geom:new{ x = x, y = y, w = 0, h = 0 })
+            local ok, hit = pcall(ui.document.getWordFromPosition, ui.document, pos)
+            if pos and ok and hit and hit.word and hit.sbox then
+                local box = hit.sbox
+                if ui.paging then
+                    box = ui.view:pageToScreenTransform(pos.page, box) or box
+                end
+                local key = box.x .. "," .. box.y
+                local clean = hit.word:gsub("^[%p%s]+", ""):gsub("[%p%s]+$", "")
+                if not seen[key] and (clean == word or hit.word == word) then
+                    found = found + 1
+                    if found == (nth or 1) then
+                        return Geom:new{ x = box.x, y = box.y, w = box.w, h = box.h }
+                    end
+                end
+                seen[key] = true
+            end
+        end
+    end
+    self:check(false, "word not on this page: " .. word)
+end
+
+-- Grey level (0 black .. 255 white) of a pixel of the last painted screen.
+function t:grey(x, y)
+    return Screen.bb:getPixel(x, y):getColor8().a
+end
+
+-- Is the word at this box shown as selected (grey behind it)? No window may cover it.
+function t:is_marked(box)
+    return self:grey(box.x + 1, box.y + 2) < 250
+end
+
+-- Menus ----------------------------------------------------------------------------
+
+function t:menu_table()
+    local items = {}
+    self:plugin():addToMainMenu(items)
+    return items.floatingdictionary
+end
+
+-- Evaluates every *_func of the plugin's menu, as opening each sub-menu would.
+-- Returns the rows ({ path, text, item, checked, enabled }) and the errors met.
+function t:crawl_menu()
+    local rows, errors = {}, {}
+    local function eval(path, what, f, ...)
+        local ok, result = pcall(f, ...)
+        if ok then
+            return result
+        end
+        errors[#errors + 1] = path .. " " .. what .. ": " .. tostring(result)
+    end
+    local function visit(items, path, depth)
+        for i, item in ipairs(items) do
+            local text = item.text or (item.text_func and eval(path .. "/#" .. i, "text_func", item.text_func)) or "?"
+            local row = { path = path .. "/" .. tostring(text), text = text, item = item }
+            row.checked = item.checked_func and eval(row.path, "checked_func", item.checked_func)
+            if item.enabled_func then
+                row.enabled = eval(row.path, "enabled_func", item.enabled_func)
+            end
+            rows[#rows + 1] = row
+            local sub = item.sub_item_table
+                or (item.sub_item_table_func and eval(row.path, "sub_item_table_func", item.sub_item_table_func))
+            if type(sub) == "table" and depth < 8 then
+                visit(sub, row.path, depth + 1)
+            end
+        end
+    end
+    visit({ self:menu_table() }, "", 0)
+    return rows, errors
+end
+
+-- Opens the real menu and taps its way to a sub-menu, matching rows by plain text.
+function t:open_menu(...)
+    local host = self:ui() or self:fm()
+    host.menu:onShowMenu()
+    self:wait(0.4)
+    local menu
+    for i = #UIManager._window_stack, 1, -1 do
+        menu = menu or self:walk(UIManager._window_stack[i].widget, function(w)
+            return rawget(w, "tab_item_table") ~= nil
+        end)
+    end
+    local function find_row(label)
+        for _, item in ipairs(menu.item_table) do
+            local text = item.text or (item.text_func and item.text_func(menu))
+            if type(text) == "string" and text:find(label, 1, true) then
+                return item
+            end
+        end
+    end
+    local labels = { ... }
+    for tab = 1, #menu.tab_item_table do
+        menu:switchMenuTab(tab)
+        self:wait(0.1)
+        if find_row(labels[1]) then
+            break
+        end
+    end
+    for _, label in ipairs(labels) do
+        local item = find_row(label)
+        if not item then
+            self:check(false, "no menu row reads " .. label)
+            return menu
+        end
+        menu:onMenuSelect(item)
+        self:wait(0.3)
+    end
+    return menu
+end
+
+-- Taps a row of the open menu, turning its pages as needed.
+function t:tap_row(menu, label)
+    for i, item in ipairs(menu.item_table) do
+        local text = item.text or (item.text_func and item.text_func(menu))
+        if type(text) == "string" and text:find(label, 1, true) then
+            local page = math.floor((i - 1) / menu.perpage) + 1
+            if menu.page ~= page then
+                menu:onGotoPage(page)
+                self:wait(0.2)
+            end
+            for _, row in ipairs(menu.item_group) do
+                if rawget(row, "item") == item then
+                    self:tap(row.dimen)
+                    return true
+                end
+            end
+        end
+    end
+    return self:check(false, "no menu row to tap reads " .. label)
+end
+
+function t:row_texts(menu)
+    local texts = {}
+    for i, item in ipairs(menu.item_table) do
+        texts[i] = item.text or (item.text_func and item.text_func(menu)) or "?"
+    end
+    return texts
+end
+
+function t:get(key)
+    return G_reader_settings:readSetting(key)
+end
+
+function t:set(key, value)
+    G_reader_settings:saveSetting(key, value)
+end
+
+-- Run --------------------------------------------------------------------------------
+
+local scenario = assert(loadfile(os.getenv("FD_SCENARIO")))()
+co = coroutine.create(function()
+    xpcall(function()
+        scenario(t)
+    end, function(err)
+        t.fails = t.fails + 1
+        rep("FAIL scenario error:", err)
+        rep(debug.traceback())
+    end)
+    rep(string.format("DONE run=%d checks=%d fails=%d", t.run, t.checks, t.fails))
+    UIManager:scheduleIn(0.1, function()
+        UIManager:quit(t.fails == 0 and 0 or 3)
+    end)
+end)
+UIManager:scheduleIn(1.2, resume)

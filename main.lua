@@ -29,11 +29,29 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local Notification = require("ui/widget/notification")
-local L10n = require("l10n")
+-- The plugin's own modules. KOReader keeps the modules of all plugins in one
+-- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
+-- without looking at theirs, and theirs are put back afterwards.
+local L10n, TextUtil, Updater, WordReview, engine_mod
+do
+	local names = { "l10n", "textutil", "dictzip", "stardict", "engine", "updater", "wordreview" }
+	local others = {}
+	for _, name in ipairs(names) do
+		others[name], package.loaded[name] = package.loaded[name], nil
+	end
+	L10n = require("l10n")
+	TextUtil = require("textutil")
+	-- Checks GitHub Releases for a newer version and installs it.
+	Updater = require("updater")
+	-- The words saved for review, and the screens that show them.
+	WordReview = require("wordreview")
+	-- FastDict, the StarDict engine that answers lookups inside KOReader.
+	engine_mod = require("engine")
+	for _, name in ipairs(names) do
+		package.loaded[name] = others[name]
+	end
+end
 local _ = L10n.gettext
--- OTA updater: checks GitHub Releases for a newer version and installs it.
--- See addToMainMenu below ("Check for updates").
-local Updater = require("updater")
 -- Note: NetworkMgr (used to gate Wikipedia/Translate behind a working
 -- connection -- see runAction/runSmallMenuAction/onActionButton below) is
 -- deliberately required locally inside each of those functions instead of
@@ -42,17 +60,6 @@ local Updater = require("updater")
 -- to load with "main function has more than 200 local variables". A local
 -- require inside a function costs nothing extra (require caches the
 -- module in package.loaded after the first call).
-
--- FastDict: in-process StarDict engine used to answer instant dictionary
--- lookups (see the "FastDict" section near the end of this file). Pure
--- LuaJIT module, no unconditional KOReader dependency of its own.
-local engine_mod = require("engine")
-
--- WordReview: "Palabra recordada" -- per-book spaced-repetition-style word
--- review shown automatically when a book is opened (see the "Word review"
--- section near the end of this file). Self-contained module so it can be
--- extended independently of the popup/cascade code above.
-local WordReview = require("wordreview")
 
 local Screen = Device.screen
 
@@ -885,7 +892,7 @@ local SETTING_VISIBLE_ACTIONS = "floatingdictionary_visible_actions"
 local SETTING_ACTIONS_ORDER = "floatingdictionary_actions_order"
 local SETTING_SMALL_MENU_BUTTONS = "floatingdictionary_smallmenu_buttons"
 -- Per-action custom footer button labels. Only actions that render as a
--- text-fallback button (see getActionIconSpec/getButtonInitial) are
+-- text-fallback button (see getActionIconSpec) are
 -- affected; an empty/unset entry means "use the default initial letter".
 local SETTING_ACTION_CUSTOM_LABELS = "floatingdictionary_action_custom_labels"
 -- Per-action custom SVG icon, chosen from floatingdictionary-images/. When
@@ -903,14 +910,9 @@ local CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
 -- (definitions, translations, synonyms, antonyms, etymology, conjugations,
 -- pronunciation, usage examples, thesauri, or any other kind KOReader can
 -- query). Stored as a plain array of dictionary display names (the same
--- strings returned by getInstalledDictionaryNames/reported in result.dict),
--- most-preferred first. This intentionally does NOT try to auto-classify
--- dictionaries into fixed "kinds": the previous definition/translation-only
--- split doesn't generalize to the many dictionary types users may install,
--- while a plain user-ranked list scales to any number of dictionaries of any
--- type without the plugin ever needing to know what they are. See
+-- strings KOReader reports in result.dict), most-preferred first. See
 -- getDictionaryOrderSetting/moveDictionaryInOrder/genDictionaryOrderMenu and
--- sortResultsByDictionaryOrder below.
+-- buildPreviewResults below.
 local SETTING_DICTIONARY_ORDER = "floatingdictionary_dictionary_order"
 local SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
 -- Smart Highlight: when enabled, a 2+ word selection is silently turned into
@@ -968,18 +970,11 @@ local VALID_POPUP_POSITION_MODES = {
 -- always use in the preview, overriding the book/global-CRE font detection
 -- done by getDocFontFamily(). nil/unset means "use the book's font" (default).
 local SETTING_FONT_FAMILY = "floatingdictionary_font_family"
--- Translation dictionaries are no longer picked by the user: the plugin
--- auto-detects the looked-up word's language from its own spelling and
--- automatically prefers whichever installed dictionaries look like
--- translation dictionaries for that language pair. See guessWordLanguage()
--- and getTranslationDictionaries() below.
-
 -- NOTE: The previous "Display mode" feature (Personal / Minimal / Full /
 -- Language learner) has been removed entirely, along with its setting key,
 -- its constants, its generator/menu entry, and every render-path check
 -- that consulted it. Footer visibility is now driven solely by
--- isActionVisible()/isShowExternalButtonsEnabled(), and translation-first
--- ordering is no longer toggled per display mode.
+-- isActionVisible()/isShowExternalButtonsEnabled().
 
 -- FastDict: whether instant (in-process) lookups are enabled. When on, the
 -- patched ReaderDictionary:rawSdcv (installed by patchFastDict below) tries
@@ -1223,8 +1218,8 @@ local function getPopupStyleHeaderCss(style_id)
     text-decoration: none;
     color: #333;
 }
-/* Definition body: part-of-speech labels (adj./n./v., already marked up by
-   most dictionaries as <b> or <i>) read as bold italic; ordinary body text
+/* Definition body: part-of-speech labels (adj./n./v., already marked up as
+   bold or italic by most dictionaries) read as bold italic; ordinary body text
    is italic throughout, and nested sub-senses get a small indent -- the
    overall serif/italic "print dictionary" feel of the reference image. */
 .floatingdictionary-body, .floatingdictionary-body p, .floatingdictionary-body li {
@@ -1350,18 +1345,6 @@ for _, action in ipairs(SMALL_MENU_ACTIONS) do
 	SMALL_MENU_ACTION_BY_ID[action.id] = action
 end
 
--- How much surrounding text to capture as "context" when the user saves a
--- word for review (see FloatingDictionary:getSelectionContext below): a
--- hard cap on the resulting string's length so one long selection can never
--- bloat a book's wordreview_history.lua.
-local WORD_REVIEW_CONTEXT_MAX_CHARS = 300
--- Wider word budget used purely as a search window for the sentence-
--- boundary trimming getSelectionContext performs below: enough words on
--- each side to comfortably reach the previous/next sentence boundary even
--- around long sentences, while the trimming itself (not this constant)
--- decides where the returned context actually starts/ends.
-local WORD_REVIEW_CONTEXT_SEARCH_WORDS = 40
-
 -- The small menu can show at most 5 buttons at once; if the user enables
 -- more than that in settings, they must also choose which 5 (and in what
 -- order) actually show. Enforced strictly both in the settings menu (the
@@ -1384,13 +1367,6 @@ local SMALL_MENU_DEFAULT_BUTTONS = {
 -- override this per-button with their own short text from "Buttons shown in
 -- preview" -- see getActionButtonLabel/getActionIconSpec below; an empty or
 -- reset field simply falls back to this same initial-letter behavior.
-local function getButtonInitial(text)
-	if type(text) ~= "string" or text == "" then
-		return "?"
-	end
-	return text:sub(1, 1):upper()
-end
-
 local PLUGIN_ICON_EXTENSIONS = { ".svg", ".png" }
 local PLUGIN_ICON_CANDIDATES = {
 	[ACTION_HIGHLIGHT] = { "highlight", "floatingdictionary.highlight" },
@@ -1402,54 +1378,14 @@ local PLUGIN_ICON_CANDIDATES = {
 -- Small helpers --------------------------------------------------------------
 
 local function trim(text)
-	return tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	return (tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- Turns a (usually sdcv-produced) HTML definition into a short, plain-text
--- string suitable for storing outside this plugin -- specifically, as the
--- definition text shown in this plugin's own Word Review context. No
--- longer used for Vocabulary Builder itself (see mirrorWordToVocabBuilder
--- further down): that plugin now captures its own context directly via the
--- native "WordLookedUp" event, the same as its own "Add to vocabulary
--- builder" button does. Same block-tag-to-newline + tag-stripping +
--- entity-decoding approach already used by FloatingDictionaryPopup:
--- estimateHtmlContentHeight, kept here as a small standalone helper since
--- this needs the resulting *text*, not just its height.
-local function htmlToPlainText(html, max_chars)
-	if not html or html == "" then
-		return ""
-	end
-
-	local text = html
-	text = text:gsub("<%s*br%s*/?%s*>", "\n")
-	text = text:gsub("<%s*/?%s*p[^>]*>", "\n")
-	text = text:gsub("<%s*/?%s*div[^>]*>", "\n")
-	text = text:gsub("<%s*/?%s*li[^>]*>", "\n")
-	text = text:gsub("<%s*/?%s*h[1-6][^>]*>", "\n")
-	text = text:gsub("<[^>]+>", "")
-	text = text:gsub("&nbsp;", " ")
-	text = text:gsub("&amp;", "&")
-	text = text:gsub("&lt;", "<")
-	text = text:gsub("&gt;", ">")
-	text = text:gsub("&quot;", '"')
-	text = text:gsub("&#39;", "'")
-	-- Collapse runs of blank lines/whitespace down to single spaces: this is
-	-- meant to read as one compact definition string, not a formatted block.
-	text = text:gsub("%s+", " ")
-	text = trim(text)
-
-	if max_chars and #text > max_chars then
-		text = text:sub(1, max_chars)
-	end
-
-	return text
+-- The form in which words are compared: lower case in any alphabet.
+function FloatingDictionary.foldCase(text)
+	return require("ffi/utf8proc").lowercase(util.fixUtf8(tostring(text or ""), "?"))
 end
 
--- Compact header for a dictionary card: a single word/short selection is
--- shown in full, but anything longer (e.g. a whole selected paragraph) is
--- cut down to just its first two words followed by "...", so the header
--- always stays a single short line regardless of how much text was
--- selected. Examples: "The Count...", "Once upon...".
 local function truncateHeaderText(text)
 	text = trim(text)
 	if text == "" then
@@ -2075,10 +2011,11 @@ function PreviewButton:init()
 		})
 	end
 
+	-- No background of its own: the card behind it is already white, and a
+	-- white box here would paint over the card's rounded corners.
 	self.frame = FrameContainer:new({
 		show_parent = self.show_parent,
 		bordersize = bordersize,
-		background = Blitbuffer.COLOR_WHITE,
 		padding_left = padding_h,
 		padding_right = padding_h,
 		padding_top = padding_v,
@@ -2210,6 +2147,8 @@ local FloatingDictionaryPopup = InputContainer:extend({
 	breadcrumb_labels = nil, -- ordered list of strings for the cascade trail; nil/short = hidden
 	breadcrumb_callback = nil, -- function(index) called when a non-last breadcrumb word is tapped
 	lookup_word_callback = nil, -- function(text) called when the user holds/selects a word in the definition body
+	hold_outside_callback = nil, -- function(ges) called when the user long-presses the page behind the card
+	link_tapped_callback = nil, -- function(link) called when the user taps a cross-reference in the definition
 	custom_title = nil, -- string; when set, replaces the breadcrumb strip with a
 	                    -- plain left-aligned title (used by the word-review
 	                    -- popup instead of the cascade breadcrumb/navigation).
@@ -2299,9 +2238,13 @@ function FloatingDictionaryPopup:init()
 		}
 	end
 
-	local content_width = math.max(MIN_CONTENT_WIDTH, self.width - layout.content_padding_left - layout.content_padding_right)
-	local buttons_full_width = math.max(1, self.width - 2 * (self.border_thickness or POPUP_BORDER_THICKNESS_DEFAULT))
-	local buttons = self:makeButtons(buttons_full_width)
+	-- Width available inside the frame. FrameContainer draws its border around
+	-- the content, so every row has to leave room for it or the card ends up
+	-- wider than self.width (Kindle has no side borders).
+	local border_thickness = self.border_thickness or POPUP_BORDER_THICKNESS_DEFAULT
+	local inner_width = self.width - (layout.top_border_only and 0 or 2 * border_thickness)
+	local content_width = math.max(MIN_CONTENT_WIDTH, inner_width - layout.content_padding_left - layout.content_padding_right)
+	local buttons = self:makeButtons(inner_width)
 	local buttons_height = self:getWidgetHeight(buttons, self.button_row_height or BUTTON_HEIGHT)
 
 	-- Breadcrumb strip: only built (and only takes up space) when there's an
@@ -2366,13 +2309,12 @@ function FloatingDictionaryPopup:init()
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_gap }))
 		table.insert(breadcrumb_rows, LineWidget:new({
 			background = layout.breadcrumb_separator_color,
-			dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * (self.border_thickness or POPUP_BORDER_THICKNESS_DEFAULT)), h = layout.button_row_separator_width }),
+			dimen = Geom:new({ w = inner_width, h = layout.button_row_separator_width }),
 		}))
 		table.insert(breadcrumb_rows, VerticalSpan:new({ width = layout.breadcrumb_bottom_margin }))
 		breadcrumb_extra_height = top_height + layout.breadcrumb_gap + layout.button_row_separator_width + layout.breadcrumb_bottom_margin
 	end
 
-	local border_thickness = self.border_thickness or POPUP_BORDER_THICKNESS_DEFAULT
 	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
 	-- top_border_only (Kindle): only the top edge gets a border-thickness
 	-- worth of extra height (a single rule); Classic/Kobo reserve
@@ -2463,7 +2405,7 @@ function FloatingDictionaryPopup:init()
 	if body_sep_h > 0 then
 		table.insert(body_rows, LineWidget:new({
 			background = body_sep_color,
-			dimen = Geom:new({ w = layout.top_border_only and self.width or (self.width - 2 * border_thickness), h = body_sep_h }),
+			dimen = Geom:new({ w = inner_width, h = body_sep_h }),
 		}))
 	end
 	table.insert(body_rows, VerticalSpan:new({ width = layout.button_row_separator_gap }))
@@ -2808,6 +2750,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 		local function makeCompactButton(spec, callback)
 			spec = spec or {}
 			return PreviewButton:new({
+				action_id = spec.id,
 				text = spec.text,
 				icon = spec.icon,
 				icon_file = spec.icon_file,
@@ -2916,6 +2859,7 @@ function FloatingDictionaryPopup:makeButtons(width)
 	local function makeButton(spec, callback, index)
 		spec = spec or {}
 		return PreviewButton:new({
+			action_id = spec.id,
 			text = spec.text,
 			icon = spec.icon,
 			icon_file = spec.icon_file,
@@ -3096,6 +3040,7 @@ function FloatingDictionaryPopup:makeHtmlWidget(content_width, height, html_body
 		text_scroll_span = Screen:scaleBySize(8),
 		dialog = self.dialog,
 		highlight_text_selection = true,
+		html_link_tapped_callback = self.link_tapped_callback,
 	})
 end
 
@@ -3222,13 +3167,11 @@ end
 function FloatingDictionaryPopup:onHoldStartText(_arg, ges)
 	if self.container and self.container.dimen and ges and ges.pos
 		and ges.pos:notIntersectWith(self.container.dimen) then
-		-- Hold started outside the card itself (e.g. on the book text behind
-		-- it): let it fall through to the reader instead of being swallowed
-		-- here, so the user can select a brand new word in the book while
-		-- this popup is open. showPreview/renderCascadeFrame already treat
-		-- any such fresh (non-cascade) lookup as the start of a new trail,
-		-- closing this whole cascade and starting the breadcrumb over.
-		return false
+		-- Hold started on the book text behind the card. Returning false is
+		-- not enough to select a word there: UIManager only offers gestures
+		-- to the topmost window and to always-active ones, never to the
+		-- reader underneath, so it has to be handed over.
+		return self.hold_outside_callback and self.hold_outside_callback(ges) or false
 	end
 
 	local box = self.htmlwidget and self.htmlwidget.htmlbox_widget
@@ -3238,12 +3181,9 @@ function FloatingDictionaryPopup:onHoldStartText(_arg, ges)
 	return box:onHoldStartText(_arg, ges)
 end
 
+-- Dragging and releasing belong to the press that started inside the card,
+-- even once the finger has slipped past its edge.
 function FloatingDictionaryPopup:onHoldPanText(_arg, ges)
-	if self.container and self.container.dimen and ges and ges.pos
-		and ges.pos:notIntersectWith(self.container.dimen) then
-		return false
-	end
-
 	local box = self.htmlwidget and self.htmlwidget.htmlbox_widget
 	if not box or not box.onHoldPanText then
 		return false
@@ -3252,11 +3192,6 @@ function FloatingDictionaryPopup:onHoldPanText(_arg, ges)
 end
 
 function FloatingDictionaryPopup:onHoldReleaseText(_arg, ges)
-	if self.container and self.container.dimen and ges and ges.pos
-		and ges.pos:notIntersectWith(self.container.dimen) then
-		return false
-	end
-
 	local box = self.htmlwidget and self.htmlwidget.htmlbox_widget
 	if not box or not box.onHoldReleaseText then
 		return false
@@ -3438,18 +3373,8 @@ function FloatingActionMenu:init()
 		local range = Geom:new({ x = 0, y = 0, w = screen_width, h = screen_height })
 		self.ges_events = {
 			TapClose = { GestureRange:new({ ges = "tap", range = range }) },
-			-- This menu never itself responds to swipe/hold -- it's a
-			-- static list of buttons, not a paginated or text-selectable
-			-- widget. These are registered ANYWAY (rather than left
-			-- unregistered) and always immediately return false (see
-			-- onSwipeFollow/onHoldPassthrough below): leaving them
-			-- unregistered was not enough to keep them from being
-			-- swallowed by this menu's own full-screen tap range, which is
-			-- exactly what broke swipe-to-change-dictionary and
-			-- hold-to-select-text inside the dictionary card underneath.
-			-- Explicitly registering + explicitly returning false is the
-			-- reliable way to guarantee the event keeps propagating down
-			-- to that dictionary popup instead.
+			-- This menu never itself responds to swipe/hold: they are only
+			-- registered to hand them to the window behind it (see passOn).
 			SwipeFollow = { GestureRange:new({ ges = "swipe", range = range }) },
 			HoldStartText = { GestureRange:new({ ges = "hold", range = range }) },
 			HoldPanText = { GestureRange:new({ ges = "hold_pan", range = range }) },
@@ -3715,24 +3640,45 @@ function FloatingActionMenu:onClose()
 	return true
 end
 
--- Always let swipe/hold gestures fall straight through to whatever's
--- underneath -- normally the dictionary card's own swipe-to-change-
--- dictionary gesture, or its hold-to-select-text-for-lookup gesture. This
--- menu never has a use for any of these itself.
-function FloatingActionMenu:onSwipeFollow(_arg, _ges)
-	return false
+-- This menu has no use for swipes and long-presses: they are meant for the
+-- window right behind it (the dictionary card, or KOReader's own dictionary
+-- window while the card is turned off), so they are handed to it. Just
+-- returning false would not do: UIManager only offers gestures to the topmost
+-- window and to always-active ones.
+function FloatingActionMenu:passOn(ges)
+	local windows, below = UIManager._window_stack or {}, nil
+	for i = 2, #windows do
+		if windows[i].widget == self then
+			below = windows[i - 1].widget
+		end
+	end
+	if below and self.plugin and below ~= self.plugin.ui then
+		below:handleEvent(Event:new("Gesture", ges))
+	elseif self.plugin and ges and ges.ges == "hold" then
+		return self.plugin:restartSelection(ges) -- only the book behind it
+	end
+	return true
 end
 
-function FloatingActionMenu:onHoldStartText(_arg, _ges)
-	return false
+function FloatingActionMenu:onSwipeFollow(_arg, ges)
+	return self:passOn(ges)
 end
 
-function FloatingActionMenu:onHoldPanText(_arg, _ges)
-	return false
+-- A long-press on the menu itself is not meant for anything behind it. Where
+-- the finger went down decides that for the whole gesture, so a selection
+-- being dragged in the card is not cut off when it passes over the menu.
+function FloatingActionMenu:onHoldStartText(_arg, ges)
+	self.held_on_menu = ges and ges.pos and self.card and self.card.dimen
+		and not ges.pos:notIntersectWith(self.card.dimen)
+	return self.held_on_menu or self:passOn(ges)
 end
 
-function FloatingActionMenu:onHoldReleaseText(_arg, _ges)
-	return false
+function FloatingActionMenu:onHoldPanText(_arg, ges)
+	return self.held_on_menu or self:passOn(ges)
+end
+
+function FloatingActionMenu:onHoldReleaseText(_arg, ges)
+	return self.held_on_menu or self:passOn(ges)
 end
 
 -- Tap-outside-to-close, but careful never to swallow a tap meant for the
@@ -3836,114 +3782,87 @@ function FloatingDictionary:onReaderReady()
 	self:scheduleWordReview(false)
 end
 
--- Fired by KOReader every time the device wakes up from suspend (sleep),
--- whether or not a book was ever closed in between -- this is the correct,
--- documented hook for "device went to sleep, then woke back up" (confirmed
--- against KOReader's own AutoSuspend/AutoWarmth plugins, which use this same
--- event for their own onResume housekeeping). Unlike onReaderReady, this is
--- deliberately NOT gated by word_review_shown_for_this_book: the requested
--- behavior is one popup per wake-up, every single time the device resumes
--- (even if it was asleep for only a few seconds), not just once per book
--- session.
---
--- Scheduled with a short scheduleIn delay rather than nextTick/immediately:
--- right after a resume, KOReader is still closing the screensaver widget,
--- repainting the screen, and re-enabling input handling (all logged
--- separately, slightly after the Resume event itself fires) -- showing the
--- popup immediately races that in-progress teardown and can result in it
--- being covered or its first paint discarded, which is why it previously
--- appeared not to show up at all. A short delay lets that settle first.
+-- Fired by KOReader every time the device wakes up. Unlike onReaderReady this
+-- is not limited to once per book: the review on waking is meant to come every
+-- time.
 function FloatingDictionary:onResume()
 	self._suspended = false
 	self:scheduleWordReview(true)
 end
 
--- Fired by KOReader right before/when the device goes to sleep (screen off,
--- suspend, or lock). Without this, any floating dictionary popup(s) left open
--- at suspend time stay in UIManager's window stack: the screen simply turns
--- back on later with them still there. Repeating the screen-off/screen-on
--- cycle without ever dismissing a popup in between would then let a new
--- lookup stack a fresh popup on top of the still-open old one(s) each time,
--- producing the duplicated/overlapping popups described in the bug report.
---
--- popCard() (used elsewhere for a normal tap-outside/swipe/Back dismissal)
--- closes the *entire* cascade stack in one call, however many cards are
--- currently open, so this is robust regardless of how many popups have
--- accumulated or how many suspend/resume cycles have happened. It's wrapped
--- in pcall so a failure here (e.g. nothing open, or a widget already mid
--- teardown) can never block or break the suspend process itself.
-function FloatingDictionary:onSuspend()
-	self._suspended = true
-
-	-- Cancel any word-review popup still waiting on its 1s post-resume delay
-	-- (scheduleWordReview/onResume). Without this, a quick screen-off ->
-	-- screen-on -> screen-off again inside that window would let the
-	-- scheduled task fire *after* this suspend, popping up a brand new
-	-- review card while the screen is off -- which then survives straight
-	-- through to the next wake, exactly like the bug being fixed here.
-	if self.pending_word_review_task then
-		pcall(function()
-			UIManager:unschedule(self.pending_word_review_task)
-		end)
-		self.pending_word_review_task = nil
-	end
-
-	if self.popup_stack and #self.popup_stack > 0 then
-		pcall(function()
-			self:popCard()
-		end)
-	end
-	-- The small selection menu is shown independently of the dictionary card,
-	-- so it can be open with an empty popup stack.
-	pcall(function()
-		self:closeActionMenu()
-	end)
-	-- The "Word to review" popup (shown by WordReview:maybeShowReview via
-	-- showReviewPopup) is deliberately its own self-contained card, kept
-	-- outside popup_stack/cascade_history, so popCard() above never touches
-	-- it. Close it separately here for the same reason: otherwise it would
-	-- survive a screen-off/screen-on cycle exactly like the bug being fixed,
-	-- and could pile up alongside/underneath a new one shown on the next wake.
-	if self.close_review_popup then
-		pcall(self.close_review_popup)
+-- Fired when the sleep screen goes away. That is before Resume, unless
+-- KOReader is set to leave it up until the user taps: then this is the moment
+-- the reader comes back.
+function FloatingDictionary:onOutOfScreenSaver()
+	if not self._suspended then
+		self:scheduleWordReview(true)
 	end
 end
 
--- Shared by onReaderReady and onResume. immediate_call decides how long to
--- wait before actually looking up and showing the review popup:
---   * onReaderReady (book just opened): the reader's own initial page has
---     already painted by the time this fires, so a same-tick nextTick is
---     enough to avoid racing that one paint.
---   * onResume (device just woke up): several more KOReader-internal steps
---     (screensaver close, repaint, input handling restore) are still
---     in-flight right as Resume fires, so a slightly longer, explicit delay
---     is used instead to reliably land after all of that has settled.
-function FloatingDictionary:scheduleWordReview(is_resume)
-	local trigger = is_resume and "resume" or "open"
-	local function doShow()
+-- Fired when the device goes to sleep. Nothing of ours may stay open: it would
+-- still be there on waking, under whatever is shown next.
+function FloatingDictionary:onSuspend()
+	self._suspended = true
+	local ok, err = pcall(self.closeEverything, self)
+	if not ok then -- never get in the way of going to sleep
+		logger.warn("FloatingDictionary: could not close on suspend:", err)
+	end
+end
+
+-- Fired when KOReader closes the book or the file browser.
+function FloatingDictionary:onCloseWidget()
+	self:closeEverything()
+end
+
+-- Closes every window of ours, and forgets a review card that is still due.
+function FloatingDictionary:closeEverything()
+	if self.pending_word_review_task then
+		UIManager:unschedule(self.pending_word_review_task)
 		self.pending_word_review_task = nil
-		-- If the device suspended again while this was still waiting to
-		-- fire (e.g. screen turned off, briefly on, then off again inside
-		-- the 1s delay below), don't show a brand new popup into a screen
-		-- that's already off again -- it would otherwise leak straight
-		-- through into the next wake-up exactly like the bug being fixed.
-		if self._suspended then
+	end
+	if self.close_review_popup then
+		self.close_review_popup()
+	end
+	self:popCard()
+end
+
+-- True while the user is looking at the plain page: nothing is open over it and
+-- no word is being selected.
+function FloatingDictionary:isPageUndisturbed()
+	if not self.ui.document or self.ui.highlight and self.ui.highlight.hold_pos then
+		return false
+	end
+	local windows = UIManager._window_stack or {}
+	for i = #windows, 1, -1 do
+		local widget = windows[i].widget
+		if not widget.toast and not widget.invisible then
+			return widget == self.ui
+		end
+	end
+	return false
+end
+
+-- Shows the review card as soon as the page is on the screen: at once after
+-- opening a book, a second after waking up (KOReader is still closing the sleep
+-- screen and repainting when Resume fires). If the user has already started
+-- something else by then, the card is skipped rather than put in the way.
+function FloatingDictionary:scheduleWordReview(is_resume)
+	if self.pending_word_review_task then
+		UIManager:unschedule(self.pending_word_review_task)
+	end
+	self.pending_word_review_task = function()
+		self.pending_word_review_task = nil
+		if self._suspended or not self:isPageUndisturbed() then
 			return
 		end
 		local ok, err = pcall(function()
-			WordReview:maybeShowReview(self, trigger)
+			WordReview:maybeShowReview(self, is_resume and "resume" or "open")
 		end)
 		if not ok then
 			logger.warn("FloatingDictionary: word review failed:", err)
 		end
 	end
-
-	if is_resume then
-		self.pending_word_review_task = doShow
-		UIManager:scheduleIn(1, doShow)
-	else
-		UIManager:nextTick(doShow)
-	end
+	UIManager:scheduleIn(is_resume and 1 or 0, self.pending_word_review_task)
 end
 
 function FloatingDictionary:addToMainMenu(menu_items)
@@ -5368,7 +5287,14 @@ end
 -- is which, and no id is ever listed twice even if it appears in more than
 -- one source (deduplication is by id).
 function FloatingDictionary:genSmallMenuButtonsMenu()
-	local items = {}
+	local items = {
+		-- KOReader rebuilds the list with this on coming back from a button's
+		-- own sub-menu, where it can be moved or removed.
+		needs_refresh = true,
+		refresh_func = function()
+			return self:genSmallMenuButtonsMenu()
+		end,
+	}
 
 	table.insert(items, {
 		text = T(_("Choose up to %1 buttons for the small selection menu, and set their order."), SMALL_MENU_MAX_BUTTONS),
@@ -5440,10 +5366,7 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 						keep_menu_open = true,
 						callback = function(touchmenu_instance)
 							self:moveSmallMenuButton(action_id, -1)
-							if touchmenu_instance then
-								touchmenu_instance.item_table = self:genSmallMenuButtonsMenu()
-								touchmenu_instance:updateItems()
-							end
+							touchmenu_instance:backToUpperMenu()
 						end,
 					},
 					{
@@ -5454,10 +5377,7 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 						keep_menu_open = true,
 						callback = function(touchmenu_instance)
 							self:moveSmallMenuButton(action_id, 1)
-							if touchmenu_instance then
-								touchmenu_instance.item_table = self:genSmallMenuButtonsMenu()
-								touchmenu_instance:updateItems()
-							end
+							touchmenu_instance:backToUpperMenu()
 						end,
 					},
 					{
@@ -5465,10 +5385,7 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 						keep_menu_open = true,
 						callback = function(touchmenu_instance)
 							self:toggleSmallMenuButton(action_id)
-							if touchmenu_instance then
-								touchmenu_instance.item_table = self:genSmallMenuButtonsMenu()
-								touchmenu_instance:updateItems()
-							end
+							touchmenu_instance:backToUpperMenu()
 						end,
 					},
 				}
@@ -5643,7 +5560,7 @@ function FloatingDictionary:genOtherPluginsMenu()
 		text_func = function()
 			local action = self:getActionById(self._other_plugin_selected)
 			local custom = self:getActionCustomLabel(self._other_plugin_selected)
-			local current = custom or (action and getButtonInitial(action.short_label or action.label)) or "?"
+			local current = custom or (action and TextUtil.initial(action.short_label or action.label)) or "?"
 			return T(_("Button text: %1 (currently \"%2\")"),
 				action and action.label or self._other_plugin_selected, current)
 		end,
@@ -5745,7 +5662,7 @@ function FloatingDictionary:getActionButtonLabel(action)
 	if custom then
 		return custom
 	end
-	return getButtonInitial(action.short_label or action.label)
+	return TextUtil.initial(action.short_label or action.label)
 end
 
 -- Custom footer button SVG icons ---------------------------------------------
@@ -5846,15 +5763,12 @@ function FloatingDictionary:setActionCustomIcon(action_id, filename)
 end
 
 -- Dictionary display order -------------------------------------------------
--- User-ranked list of installed dictionaries (see SETTING_DICTIONARY_ORDER
--- above for the full rationale). Any dictionary present on disk but missing
--- from the saved order is appended at the end (alphabetically, keeping
--- getInstalledDictionaryNames's own sort), and any name in the saved order
--- that no longer corresponds to an installed dictionary (uninstalled since)
--- is silently dropped -- exactly the same "stays in sync automatically"
--- behavior already used for the footer-button order.
+-- The dictionaries KOReader searches, in the order set here (see
+-- SETTING_DICTIONARY_ORDER above). Those the user has not ranked follow in
+-- KOReader's own order, and ranked ones that are uninstalled or turned off in
+-- KOReader are left out.
 function FloatingDictionary:getDictionaryOrderSetting()
-	local installed = self:getInstalledDictionaryNames()
+	local installed = self.ui and self.ui.dictionary and self.ui.dictionary.enabled_dict_names or {}
 	local installed_set = {}
 	for _, name in ipairs(installed) do
 		installed_set[name] = true
@@ -5914,15 +5828,19 @@ function FloatingDictionary:moveDictionaryInOrder(dict_name, direction)
 	self:setDictionaryOrderSetting(order)
 end
 
--- Returns { [dict_name] = rank_number, ... } for O(1) lookups when sorting
--- lookup results (sortResultsByDictionaryOrder below), rank 1 = shown first.
--- Kept separate from getDictionaryOrderSetting so callers that just need to
--- test membership/position don't all re-walk the ordered array themselves.
+-- Returns { [dict_name] = rank_number, ... }, rank 1 = shown first. A
+-- dictionary the user prefers for the open book (KOReader's "Set dictionary
+-- priority for this book") comes before the order that holds for all books.
 function FloatingDictionary:getDictionaryRankMap()
-	local order = self:getDictionaryOrderSetting()
-	local ranks = {}
-	for pos, name in ipairs(order) do
-		ranks[name] = pos
+	local ranks, count = {}, 0
+	local dictionary = self.ui and self.ui.dictionary
+	for _, names in ipairs({ dictionary and dictionary.preferred_dictionaries or {}, self:getDictionaryOrderSetting() }) do
+		for _, name in ipairs(names) do
+			if not ranks[name] then
+				count = count + 1
+				ranks[name] = count
+			end
+		end
 	end
 	return ranks
 end
@@ -6091,7 +6009,6 @@ function FloatingDictionary:armAssistantHighlightCleanup(dict_self)
 			owner.selection_snapshot = nil
 			pcall(function()
 				owner:clearOriginalHighlight(pending_dict_self)
-				owner:clearSelection()
 			end)
 		end
 		return result
@@ -6140,7 +6057,6 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 		owner.selection_snapshot = nil
 		pcall(function()
 			owner:clearOriginalHighlight(dict_self)
-			owner:clearSelection()
 		end)
 	end
 
@@ -6208,37 +6124,10 @@ function FloatingDictionary:setSmallMenuEnabled(enabled)
 	G_reader_settings:saveSetting(SETTING_SMALL_MENU_ENABLED, enabled and true or false)
 end
 
--- Direct integration with KOReader's built-in Vocabulary Builder plugin
--- (plugins/vocabbuilder.koplugin -- registers itself on the reader as
--- self.ui.vocabulary_builder, see that plugin's own main.lua:
--- `WidgetContainer:extend{ name = "vocabulary_builder", ... }`). This
--- plugin has shipped as part of KOReader itself since October 2022, so on
--- any reasonably current KOReader it is NOT something the user installs
--- separately -- it's present whenever they have it switched on in Tools ->
--- Plugin management, exactly as described in github issue #10.
---
--- BUG FIX (issue #10): this integration previously tried to reach a
--- *different*, third-party plugin instead -- require("widget/
--- vocabularyrepository"), which is the module path used by
--- nbngoc93/vocabulary.koplugin, not the one bundled with KOReader. For
--- anyone using the built-in plugin (almost everyone, since it's on by
--- default) that require silently never resolved, so "Save destination:
--- Vocabulary Builder" stayed permanently greyed out no matter what was
--- actually installed. A one-time failed require was also being cached
--- forever (vocabrepo_shared.tried), so even fixing detection later would
--- still have needed KOReader restarted at exactly the right moment to
--- pick it up.
---
--- The correct, supported integration point -- confirmed straight from that
--- plugin's own source (vocab_main.lua) -- is the same one KOReader's own
--- dictionary popup uses for its native "Add to vocabulary builder" button:
--- fire a "WordLookedUp" event and let VocabBuilder:onWordLookedUp do the
--- (correct, schema-aware) save itself. That also means this plugin no
--- longer needs to know anything about Vocabulary Builder's database schema
--- (word/book_title/prev_context/next_context/highlight) -- it just asks,
--- the same way the stock button does.
+-- KOReader's own Vocabulary Builder plugin. KOReader names a plugin after its
+-- folder since v2026.07.1, and used the name in its code before.
 function FloatingDictionary:hasVocabBuilder()
-	return (self.ui and self.ui.vocabulary_builder) ~= nil
+	return self.ui ~= nil and (self.ui.vocabbuilder or self.ui.vocabulary_builder) ~= nil
 end
 
 -- Best-effort mirror of one saved word into Vocabulary Builder, so it shows
@@ -6396,12 +6285,12 @@ function FloatingDictionary:getActionIconSpec(action_id)
 
 	local custom_icon = self:getActionCustomIcon(action_id)
 	if custom_icon then
-		return { icon_file = custom_icon }
+		return { id = action_id, icon_file = custom_icon }
 	end
 
 	local plugin_icon = self:getPluginIconFile(action_id)
 	if plugin_icon then
-		return { icon_file = plugin_icon }
+		return { id = action_id, icon_file = plugin_icon }
 	end
 
 	-- Fallback intentionally uses gettext labels from KOReader's catalog,
@@ -6411,7 +6300,7 @@ function FloatingDictionary:getActionIconSpec(action_id)
 	-- custom label is shown as-is, and makeButtons() sizes the button to
 	-- the label's own natural width so even a long custom label renders
 	-- in full instead of being truncated.
-	return { text = self:getActionButtonLabel(action) }
+	return { id = action_id, text = self:getActionButtonLabel(action) }
 end
 
 -- Same pattern as genDictionaryOrderMenu: tap a row (radio) to select a
@@ -6520,7 +6409,7 @@ function FloatingDictionary:genVisibleActionsMenu()
 		text_func = function()
 			local action = self:getActionById(self._action_order_selected)
 			local custom = self:getActionCustomLabel(self._action_order_selected)
-			local current = custom or (action and getButtonInitial(action.short_label or action.label)) or "?"
+			local current = custom or (action and TextUtil.initial(action.short_label or action.label)) or "?"
 			return T(_("Button text: %1 (currently \"%2\")"),
 				action and action.label or self._action_order_selected, current)
 		end,
@@ -6593,7 +6482,7 @@ function FloatingDictionary:showActionCustomLabelDialog(action_id, touchmenu_ins
 		description = opts.description
 			or _("Text shown on this button in the popup. Leave blank to use the default single-letter icon."),
 		input = current or "",
-		input_hint = opts.input_hint or getButtonInitial(action.short_label or action.label),
+		input_hint = opts.input_hint or TextUtil.initial(action.short_label or action.label),
 		buttons = {
 			{
 				{
@@ -7067,19 +6956,22 @@ function FloatingDictionary:closeActionMenu()
 end
 
 -- Moves the small action menu back to the very top of the window stack, if
--- it's currently showing. UIManager:show always inserts a widget above every
--- other non-modal widget already shown -- so re-showing the SAME (already
--- open) action menu widget just re-inserts it at the top again, with no
--- visible change (same widget, same position, same content), while
--- guaranteeing it keeps receiving taps meant for it instead of silently
--- ending up buried under a dictionary card shown/rebuilt afterwards.
+-- it's currently showing, so it keeps receiving the taps meant for it instead
+-- of ending up buried under a dictionary card shown or rebuilt afterwards.
+-- UIManager:show always adds an entry, even for a widget that is already
+-- shown, so the old entry has to go first or the menu would be painted twice.
 function FloatingDictionary:keepActionMenuOnTop()
-	if not self.action_menu_popup then
+	local menu = self.action_menu_popup
+	if not menu then
 		return
 	end
-	pcall(function()
-		UIManager:show(self.action_menu_popup)
-	end)
+	local windows = UIManager._window_stack or {}
+	for i = #windows, 1, -1 do
+		if windows[i].widget == menu then
+			table.remove(windows, i)
+		end
+	end
+	UIManager:show(menu)
 end
 
 -- Closes every card in the stack, bottom to top. Used when a brand new
@@ -7099,43 +6991,31 @@ function FloatingDictionary:popCard()
 	self:closeAllCards()
 	self.cascade_history = {}
 	self.cascade_dict_self = nil
-	self.selection_snapshot = nil
-	self:clearOriginalHighlight(dict_self)
-	self:clearSelection()
+	self.pending_cascade_step = false
+	self:endLookup(dict_self)
 
 	return true
 end
 
-function FloatingDictionary:destroy()
-	self:closeActionMenu()
-	self:closeAllCards(false)
-	if self.pending_word_review_task then
-		pcall(function()
-			UIManager:unschedule(self.pending_word_review_task)
-		end)
-		self.pending_word_review_task = nil
-	end
-	if self.close_review_popup then
-		pcall(self.close_review_popup)
-	end
-
-	if self.patched_dictionary and self.original_showDict and self.patched_dictionary._floatingdictionary_patched then
-		self.patched_dictionary.showDict = self.original_showDict
-		self.patched_dictionary._floatingdictionary_patched = nil
-	end
-
-	self.original_showDict = nil
-	self.patched_dictionary = nil
+-- Ends a lookup whose card is closed: the word is no longer selected in the
+-- book. KOReader takes a tap for the end of a long-press when a selection is
+-- left behind, and would look the word up again on the next page turn.
+function FloatingDictionary:endLookup(dict_self, dict_close_callback)
 	self.selection_snapshot = nil
-	self.plugin_icon_cache = nil
-	self.cascade_history = {}
-	self.cascade_dict_self = nil
-	self.word_review_shown_for_this_book = false
-	self:resetNativeDictionaryPopupGuard()
-
-	if WidgetContainer.destroy then
-		WidgetContainer.destroy(self)
+	self:clearOriginalHighlight(dict_self)
+	if dict_close_callback then
+		pcall(dict_close_callback)
 	end
+end
+
+-- The user long-pressed the page while a card or the small menu was open:
+-- close them and pass the gesture on, so the new selection starts as if they
+-- had never been there. The drag and the release that follow reach the reader
+-- by themselves, because no window is left above it.
+function FloatingDictionary:restartSelection(ges)
+	self:closeEverything()
+	self.ui:handleEvent(Event:new("Gesture", ges))
+	return true
 end
 
 -- Highlight menu absorption --------------------------------------------------
@@ -7427,8 +7307,13 @@ function FloatingDictionary:patchDictionary()
 		-- again in the very same call stack, before ever reaching the
 		-- screen. Scheduling it a tick later guarantees it runs after that
 		-- synchronous closeAllCards() has already happened.
-		local is_root_selection = link == nil and not plugin.pending_cascade_step
-		if is_root_selection and not plugin.native_dict_popup_active and plugin:isSmallMenuEnabled() then
+		--
+		-- Only for a selection made in the book. KOReader hands its highlight
+		-- module to the lookup in that case, and not for a word that was
+		-- typed or picked in a footnote or a definition: there is nothing to
+		-- highlight or annotate then.
+		local is_book_selection = dict_self.highlight ~= nil and not plugin.pending_cascade_step
+		if is_book_selection and not plugin.native_dict_popup_active and plugin:isSmallMenuEnabled() then
 			UIManager:scheduleIn(0.05, function()
 				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
 			end)
@@ -7538,14 +7423,6 @@ function FloatingDictionary:patchHoldRelease()
 		return
 	end
 
-	-- FIX: "plugin" must be captured here as a local closing over "self"
-	-- (the FloatingDictionary instance) -- exactly like patchDictionary()
-	-- does above. Without this local, the body of onHoldRelease below reads
-	-- "plugin" as an undeclared global (always nil), and
-	-- "plugin.enabled = plugin:isPreviewEnabled()" then crashes KOReader
-	-- with "attempt to index global 'plugin' (a nil value)" on every
-	-- hold-release text selection, regardless of whether Smart Highlight or
-	-- the plugin itself is enabled (the crash happens before either check).
 	local plugin = self
 
 	-- Very-long-press detection (github issue #16) -------------------------
@@ -7575,50 +7452,27 @@ function FloatingDictionary:patchHoldRelease()
 	end
 
 	highlight.onHoldRelease = function(hl_self, ...)
-		-- Re-read both gates on every call (not cached) so toggling either
-		-- one from the menu takes effect immediately, without a restart.
-		plugin.enabled = plugin:isPreviewEnabled()
-
-		-- Very long final hold: the user is asking for KOReader's native
-		-- highlight menu instead of the default action, so Smart Highlight
-		-- steps aside and the original onHoldRelease shows that menu (same as
-		-- it already does for single words). Must be read BEFORE anything
-		-- below (or the original) clears the hold timer.
-		local long_final_hold = hl_self.long_hold_reached == true
-		if not long_final_hold and plugin.hold_timer_started_at then
-			long_final_hold = (getMonotonicSeconds() - plugin.hold_timer_started_at) >= getLongHoldThresholdSeconds()
-		end
-		if long_final_hold and not hl_self.long_hold_reached then
-			-- Keep KOReader's own flag in sync with our timing, so the
-			-- original onHoldRelease takes its "long final hold" branch too.
-			hl_self.long_hold_reached = true
-		end
-
-		if plugin.enabled
-			and self:isSmartHighlightEnabled()
-			and not long_final_hold
+		-- Smart Highlight only takes over a selection of two or more words,
+		-- and only while it and the card are turned on (read on every call, so
+		-- a change in the menu applies at once). Everything else is KOReader's.
+		if plugin:isPreviewEnabled()
+			and plugin:isSmartHighlightEnabled()
 			and not hl_self.clear_id
 			and not hl_self.select_mode
 			and hl_self.selected_text
 			and hl_self.selected_text.text
 			and isPhraseSelection(hl_self.selected_text.text) then
-			-- Same hold-timer cleanup the original onHoldRelease performs
-			-- right at its own entry point, before it ever branches on
-			-- is_word_selection/default_highlight_action.
-			hl_self:_resetHoldTimer(true)
-
-			-- Smart Highlight: this selection is 2+ words, the plugin is
-			-- enabled, and the user has opted in, so skip the dictionary
-			-- flow entirely and silently create a plain highlight instead.
-			return self:createSmartHighlight(hl_self)
+			-- Read before anything clears the hold timer.
+			local long_final_hold = hl_self.long_hold_reached or plugin.hold_timer_started_at
+				and getMonotonicSeconds() - plugin.hold_timer_started_at >= getLongHoldThresholdSeconds()
+			if not long_final_hold then
+				hl_self:_resetHoldTimer(true) -- as the original does first
+				return plugin:createSmartHighlight(hl_self)
+			end
+			-- A very long final hold asks for KOReader's own highlight menu:
+			-- keep its flag in step with our timing, so that it shows it.
+			hl_self.long_hold_reached = true
 		end
-
-		-- Plugin disabled, Smart Highlight off, single-word selection,
-		-- select_mode active, or any other case this plugin doesn't
-		-- specifically recognise as a root phrase selection to smart-
-		-- highlight: untouched, exactly the original behavior -- so
-		-- KOReader's own "default_highlight_action" setting and any other
-		-- plugin hooking this same selection flow decide what happens.
 		return original_onHoldRelease(hl_self, ...)
 	end
 
@@ -7705,36 +7559,7 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 
 	local plugin = self
 
-	-- The word to actually save if the user taps "Save for review": the
-	-- resolved dictionary headword when one was found (e.g. "sensatez"
-	-- rather than the inflected "sensata" the user selected), same
-	-- resolution logic the (now-removed) automatic recorder used to use --
-	-- falls back to the raw selected text when there's no dictionary match
-	-- (e.g. a multi-word phrase with no headword of its own).
-	local review_word = word
-	if results and results[1] then
-		local ok_resolve, resolved = pcall(function()
-			return plugin:getResolvedLookupWord(word, results)
-		end)
-		if ok_resolve and resolved and resolved ~= "" then
-			review_word = resolved
-		end
-	end
-
-	-- Plain-text definition (HTML-stripped) of the top dictionary match, if
-	-- any -- passed through to "Save for review" so a mirrored Vocabulary
-	-- Builder entry gets the actual definition instead of just the word
-	-- repeated back. Explicitly excludes no-result placeholder entries
-	-- (result.no_result -- see buildPreviewResults elsewhere in this file
-	-- for the same check), whose "definition" is just a "No results."-style
-	-- placeholder string, not real content: mirroring that in would have
-	-- silently stored "No results." as the word's definition. nil (not an
-	-- empty string) when there's no real match, so addSelectionToWordReview
-	-- falls back to its own captured context instead.
-	local review_definition = nil
-	if results and results[1] and not results[1].no_result and results[1].definition then
-		review_definition = htmlToPlainText(results[1].definition, 500)
-	end
+	local review_word = self:getResolvedLookupWord(word, results)
 
 	-- Buttons shown are entirely user-configurable (up to
 	-- SMALL_MENU_MAX_BUTTONS, in the user's chosen order) -- see
@@ -7781,7 +7606,7 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 			callback = function()
 				plugin:runSmallMenuAction(
 					action_id, dict_self, word, review_word,
-					dict_close_callback, review_definition, results, boxes)
+					dict_close_callback, results, boxes)
 			end,
 		})
 	end
@@ -7838,7 +7663,7 @@ end
 -- small menu's Wikipedia/Translate/Save/Search taps silently did nothing
 -- (the small menu just closed and the underlying dictionary popup was left
 -- in a stale, half-active state -- the "stuck small menu" symptom).
-function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, review_word, dict_close_callback, review_definition, results, boxes)
+function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, review_word, dict_close_callback, results, boxes)
 	-- Wikipedia / Translate need a working connection, same as runAction
 	-- above: don't close the small action menu until NetworkMgr:runWhenOnline
 	-- confirms we're actually online, so declining the "connect to wifi?"
@@ -7904,125 +7729,36 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, word, revie
 	elseif action_id == SMALL_MENU_ACTION_ADD_NOTE then
 		return self:addNoteForSelection(dict_self, dict_close_callback)
 	elseif action_id == ACTION_VOCABULARY then
-		return self:addSelectionToWordReview(review_word or word, review_definition)
+		return self:addSelectionToWordReview(review_word)
 	elseif action_id == ACTION_SEARCH_BOOK then
-		self.selection_snapshot = nil
-		self:clearOriginalHighlight(dict_self)
-		self:clearSelection()
-		if dict_close_callback then
-			pcall(dict_close_callback)
-		end
+		self:endLookup(dict_self, dict_close_callback)
 		return self:showSearchDialog(self:getSearchText(word))
 	end
 
 	return true
 end
 
--- Best-effort "context" for a word about to be saved to Word Review: the
--- sentence-ish snippet of surrounding text it was selected from, so the
--- management screen (wordreview.lua:showManageWordsScreen) can later show
--- the user *where* they saw this word, not just the word itself.
---
--- Relies on self.selection_snapshot already being populated (it always is
--- by the time this runs -- see rememberSelection, called earlier in both
--- the normal single-word lookup flow and showFloatingActionMenuForSelection)
--- for the selection's pos0/pos1, and on the document's own
--- getSelectedWordContext (implemented by both CreDocument/epub and
--- PdfDocument, see credocument.lua/pdfdocument.lua) to fetch the words
--- immediately before/after it. Deliberately word-count-based rather than
--- true sentence-boundary detection, which KOReader only exposes for rolling
--- (epub-like) documents -- this simpler approach works the same way for
--- every document type the dictionary itself supports.
---
--- Returns a plain trimmed string, or nil if no context could be captured
--- (no live selection position, unsupported document type, or the lookup
--- failed for any reason) -- callers must treat a missing context as normal,
--- not as an error, since plenty of legitimate saves (e.g. a fallback/typed
--- lookup with no real text selection behind it) have none to give.
-
--- Trims `text` (the words immediately BEFORE the selected word) down to
--- everything from the start of its sentence onward: the text following the
--- LAST ". " + uppercase-letter boundary found in it. Returns `text`
--- unchanged if no such boundary exists (best available fragment).
-local function trimContextToSentenceStart(text)
-	if not text or text == "" then
-		return text
-	end
-	local last_boundary
-	local search_from = 1
-	while true do
-		local start_idx, end_idx = text:find("%.%s+%u", search_from)
-		if not start_idx then
-			break
-		end
-		last_boundary = end_idx
-		search_from = end_idx + 1
-	end
-	if last_boundary then
-		return text:sub(last_boundary)
-	end
-	return text
-end
-
--- Trims `text` (the words immediately AFTER the selected word) down to
--- everything up to and including the FIRST sentence-ending "." found in it.
--- Returns `text` unchanged if no such "." exists (best available fragment).
-local function trimContextToSentenceEnd(text)
-	if not text or text == "" then
-		return text
-	end
-	local dot_idx = text:find("%.")
-	if dot_idx then
-		return text:sub(1, dot_idx)
-	end
-	return text
-end
-
-function FloatingDictionary:getSelectionContext(word)
-	local snapshot = self.selection_snapshot
-	local selected_text = snapshot and snapshot.selected_text
-	if not selected_text or not selected_text.pos0 or not selected_text.pos1 then
-		return nil
-	end
-
+-- The sentence in the book that the selected word stands in, and the word as it
+-- is written there: Word Review shows them later. Nil for a lookup without a
+-- selection in the book, such as a typed one.
+function FloatingDictionary:getSelectionContext()
+	local selected = self.selection_snapshot and self.selection_snapshot.selected_text
 	local document = self.ui and self.ui.document
-	if not document or type(document.getSelectedWordContext) ~= "function" then
+	if not (selected and selected.text and selected.pos0 and selected.pos1
+		and document and document.getSelectedWordContext) then
 		return nil
 	end
 
-	local ok, prev_context, next_context = pcall(function()
-		return document:getSelectedWordContext(
-			word, WORD_REVIEW_CONTEXT_SEARCH_WORDS, selected_text.pos0, selected_text.pos1, true)
-	end)
-	if not ok then
+	local before, after = document:getSelectedWordContext(selected.text, 40, selected.pos0, selected.pos1, true)
+	before, after = before or "", after or ""
+	if before == "" and after == "" then
 		return nil
 	end
-
-	prev_context = trim(prev_context or "")
-	next_context = trim(next_context or "")
-
-	prev_context = trim(trimContextToSentenceStart(prev_context))
-	next_context = trim(trimContextToSentenceEnd(next_context))
-
-	local parts = {}
-	if prev_context ~= "" then table.insert(parts, prev_context) end
-	table.insert(parts, word)
-	if next_context ~= "" then table.insert(parts, next_context) end
-
-	-- Collapse whatever whitespace/line-break runs crengine/mupdf may have
-	-- left in the extracted text (they're not meant to be word-wrapped
-	-- prose at this point, just concatenated fragments).
-	local context = table.concat(parts, " "):gsub("%s+", " ")
-	context = trim(context)
-	if context == "" then
-		return nil
+	if self.ui.paging then
+		-- PDF and DjVu give words, without the spaces next to the selection.
+		before, after = before .. " ", " " .. after
 	end
-
-	if #context > WORD_REVIEW_CONTEXT_MAX_CHARS then
-		context = context:sub(1, WORD_REVIEW_CONTEXT_MAX_CHARS) .. "…"
-	end
-
-	return context
+	return TextUtil.sentence(before, selected.text, after, 300), selected.text
 end
 
 -- Manually saves one word, sending it to this book's Word Review list (see
@@ -8035,10 +7771,10 @@ end
 -- for review" button); which store(s) it actually reaches depends solely on
 -- that setting.
 --
--- Deliberately does not clear the selection/highlight or invoke
--- dict_close_callback: saving a word is a lightweight, non-destructive tag
--- that shouldn't end the current lookup session.
-function FloatingDictionary:addSelectionToWordReview(word, definition_hint)
+-- Does not clear the selection itself: Vocabulary Builder reads it, and from
+-- the small menu the lookup goes on. The caller ends the lookup when it closes
+-- the card (see endLookup).
+function FloatingDictionary:addSelectionToWordReview(word)
 	word = trim(word or "")
 	if word == "" then
 		return self:notify(_("Nothing to save."))
@@ -8048,26 +7784,21 @@ function FloatingDictionary:addSelectionToWordReview(word, definition_hint)
 	local want_word_review = destination ~= SAVE_DESTINATION_VOCAB_BUILDER
 	local want_vocab_builder = destination ~= SAVE_DESTINATION_WORD_REVIEW
 
-	-- Best-effort: a failure to capture context must never block saving the
-	-- word itself, so this is deliberately its own pcall, separate from the
-	-- recordLookup one below.
-	local ok_context, context = pcall(function()
-		return self:getSelectionContext(word)
-	end)
-	if not ok_context then
-		context = nil
-	end
-
 	local saved_to_word_review = false
 	if want_word_review then
-		local ok, err = pcall(function()
-			WordReview:recordLookup(self, word, context)
+		local ok, result = pcall(function()
+			-- Without the sentence, the word is still worth saving.
+			local ok_context, context, context_word = pcall(self.getSelectionContext, self)
+			if not ok_context then
+				logger.warn("FloatingDictionary: no context for the saved word:", context)
+				context, context_word = nil, nil
+			end
+			return WordReview:recordLookup(self, word, context, context_word)
 		end)
-		if ok then
-			saved_to_word_review = true
-		else
-			logger.warn("FloatingDictionary: addSelectionToWordReview failed:", err)
+		if not ok then
+			logger.warn("FloatingDictionary: addSelectionToWordReview failed:", result)
 		end
+		saved_to_word_review = ok and result
 	end
 
 	-- Mirror into Vocabulary Builder, silently: best-effort and purely
@@ -8195,33 +7926,14 @@ end
 -- Reader interactions --------------------------------------------------------
 
 function FloatingDictionary:clearOriginalHighlight(dict_self)
-	local highlight = dict_self and dict_self.highlight
-	if not highlight then
-		return
+	-- Not dict_self.highlight: KOReader drops that reference when a
+	-- cross-reference is followed, while the word is still marked in the book.
+	local highlight = self.ui and self.ui.highlight
+	if highlight then
+		pcall(highlight.clear, highlight)
 	end
-
-	local ok, clear_id = pcall(function()
-		return highlight:getClearId()
-	end)
-
-	if ok and clear_id then
-		pcall(function()
-			highlight:clear(clear_id)
-		end)
-	else
-		pcall(function()
-			highlight:clear()
-		end)
-	end
-
-	dict_self.highlight = nil
-end
-
-function FloatingDictionary:clearSelection()
-	if self.ui and self.ui.handleEvent then
-		pcall(function()
-			self.ui:handleEvent(Event:new("ClearSelection"))
-		end)
+	if dict_self then
+		dict_self.highlight = nil
 	end
 end
 
@@ -8491,7 +8203,6 @@ function FloatingDictionary:lookupWikipedia(dict_self, search_text, dict_close_c
 				highlight:clear()
 			end)
 		end
-		self:clearSelection()
 		if dict_close_callback then
 			pcall(dict_close_callback)
 		end
@@ -8758,7 +8469,8 @@ function FloatingDictionary:discoverExternalButtons(dict_self, word, result, res
 	return discovered
 end
 
-function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_close_callback, definition_text)
+-- result is the entry that the card shows.
+function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_close_callback, result)
 	-- The card that triggered this was already closed by onActionButton;
 	-- any cards still stacked underneath it are no longer needed either,
 	-- since choosing an action (Highlight, Wikipedia, Search, ...) ends the
@@ -8775,29 +8487,16 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 		elseif action_id == ACTION_WIKIPEDIA then
 			return self:lookupWikipedia(dict_self, search_text, dict_close_callback)
 		elseif action_id == ACTION_VOCABULARY then
-			-- "Save for review": records the word in Word Review and, as part
-			-- of the same save, mirrors it into Vocabulary Builder when
-			-- available, using definition_text (the current dictionary
-			-- result's own definition, already HTML-stripped by the caller)
-			-- when one was passed in (see addSelectionToWordReview). Keep the
-			-- selection/highlight state around: unlike Highlight/Search,
-			-- saving doesn't consume the selection.
-			local result = self:addSelectionToWordReview(search_text, definition_text)
-			return result
+			self:addSelectionToWordReview(self:getWordToSave(search_text, result))
+			self:endLookup(dict_self, dict_close_callback)
+			return true
 		elseif action_id == ACTION_TRANSLATE then
-			-- Keep the selection/highlight state around, same reasoning as
-			-- ACTION_VOCABULARY: translating doesn't consume the selection,
-			-- and the translation viewer is a separate popup layered on top.
+			self:endLookup(dict_self, dict_close_callback)
 			return self:translateText(search_text)
 		end
 
 		-- Default: fulltext search in the book.
-		self.selection_snapshot = nil
-		self:clearOriginalHighlight(dict_self)
-		self:clearSelection()
-		if dict_close_callback then
-			pcall(dict_close_callback)
-		end
+		self:endLookup(dict_self, dict_close_callback)
 		return self:showSearchDialog(search_text)
 	end
 
@@ -8816,311 +8515,6 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, dict_cl
 	end
 
 	return proceed()
-end
-
--- Extracts a short "quick translation" string out of a translation
--- dictionary's (usually HTML) definition, for display as
--- "word &#8594; translation" next to the headword. Tries a few structural
--- patterns common in bilingual sdcv dictionaries before falling back to
--- just taking the first line of plain text.
-function FloatingDictionary:extractPrimaryTranslation(definition)
-	if not definition or definition == "" then
-		return ""
-	end
-
-	-- 1. Strip <font class="grammar">...</font>-style tags and similar.
-	local clean_html = definition:gsub("<font[^>]*>.-</font>", "")
-
-	-- 2. First try inside <li><div>...</div></li> list items.
-	for match in clean_html:gmatch("<li>%s*<div[^>]*>%s*([^<]+)%s*</div>%s*</li>") do
-		local trimmed = match:match("^%s*(.-)%s*$")
-		if trimmed and #trimmed > 0 then
-			return trimmed
-		end
-	end
-
-	-- 3. Then try plain <div>...</div> blocks.
-	for match in clean_html:gmatch("<div[^>]*>%s*([^<]+)%s*</div>") do
-		local trimmed = match:match("^%s*(.-)%s*$")
-		if trimmed and #trimmed > 0 then
-			return trimmed
-		end
-	end
-
-	-- 4. Fallback: first line of the plain-text definition.
-	local plain_text = definition:gsub("<[^>]+>", ""):match("^%s*(.-)%s*$")
-	if plain_text and #plain_text > 0 then
-		local first_line = plain_text:match("([^\r\n]+)")
-		if first_line then
-			return first_line:match("^%s*(.-)%s*$")
-		end
-		return plain_text
-	end
-
-	return ""
-end
-
--- Translation-dictionary auto-detection -----------------------------------
--- Independent from the definition dictionaries already used for the card
--- body: this automatically decides which installed sdcv dictionary(ies)
--- are queried for the short "word -> translation" quick preview next to
--- the headword, based purely on the detected language of the looked-up
--- word -- no user configuration involved (see below).
-
--- Language auto-detection ------------------------------------------------
--- The plugin no longer asks the user to pick translation dictionaries by
--- hand. Instead it guesses the looked-up word's language from its own
--- spelling, then automatically figures out which installed dictionaries are
--- "translation dictionaries" (bilingual, e.g. an English->Spanish sdcv
--- dictionary) and prioritizes the ones matching the detected language pair.
--- This is designed to scale to more languages later without any settings
--- UI: adding a new language just means adding its detection rule and
--- dictionary-name hints below.
-
--- Small per-language detection rules. Each entry provides:
---   code       ISO-ish short code used internally (also often what shows up
---              in dictionary names, e.g. "es-en", "EN-ES", "spa-eng").
---   chars      a UTF-8 byte-class matching characters distinctive of this
---              language (accented letters, special punctuation, etc.).
---   words      common short function words/particles for this language.
---   endings    common word endings for this language.
---   names      extra name fragments/aliases used to recognize this language
---              in dictionary booknames (ISO 639-1/639-2 codes, English and
---              native language names, etc.).
-local LANGUAGE_RULES = {
-	{
-		code = "es",
-		chars = "[\xC3\xA1\xC3\xA9\xC3\xAD\xC3\xB3\xC3\xBA\xC3\xB1\xC2\xBF\xC2\xA1]", -- á é í ó ú ñ ¿ ¡
-		words = { "^el ", "^la ", "^los ", "^las ", "^un ", "^una ", "^de ", "^que " },
-		endings = { "ci\xC3\xB3n$", "mente$", "^ll" },
-		names = { "es", "spa", "spanish", "espa\xC3\xB1ol", "castellano" },
-	},
-	{
-		code = "en",
-		chars = nil,
-		words = { "^the ", "^an? ", "^of " },
-		endings = { "ing$", "tion$", "ly$" },
-		names = { "en", "eng", "english", "ingl\xC3\xA9s" },
-	},
-}
-
-local DEFAULT_LANGUAGE = "en"
-
--- Rough heuristic to guess a looked-up word/phrase's language, purely from
--- its own spelling -- no book metadata involved. Falls back to
--- DEFAULT_LANGUAGE when nothing distinctive is found, since sdcv will
--- simply return no_result if that guess is wrong and nothing gets shown.
-function FloatingDictionary:guessWordLanguage(word)
-	word = tostring(word or ""):lower()
-	if word == "" then
-		return DEFAULT_LANGUAGE
-	end
-
-	for _, rule in ipairs(LANGUAGE_RULES) do
-		if rule.chars and word:find(rule.chars) then
-			return rule.code
-		end
-	end
-
-	for _, rule in ipairs(LANGUAGE_RULES) do
-		for _, pattern in ipairs(rule.words or {}) do
-			if word:find(pattern) then
-				return rule.code
-			end
-		end
-		for _, pattern in ipairs(rule.endings or {}) do
-			if word:find(pattern) then
-				return rule.code
-			end
-		end
-	end
-
-	return DEFAULT_LANGUAGE
-end
-
--- Tries to recognize a language code/name fragment inside an installed
--- dictionary's display name (e.g. "English-Spanish", "es-en Diccionario",
--- "Spanish Translation Dictionary"). Returns the LANGUAGE_RULES code, or
--- nil if nothing recognizable was found.
-local function findLanguageInDictName(lower_name, rule)
-	for _, alias in ipairs(rule.names or {}) do
-		-- Match as a whole "word" (surrounded by non-letters or string
-		-- edges) so e.g. "es" doesn't match inside "best" or "testing".
-		if lower_name:find("%f[%a]" .. alias .. "%f[%A]") then
-			return true
-		end
-	end
-	return false
-end
-
--- Heuristically decides whether an installed dictionary looks like a
--- bilingual "translation dictionary" (as opposed to a monolingual
--- definitions dictionary), and if so, which language(s) it connects.
--- A dictionary counts as a translation dictionary when its name mentions
--- two different known languages (e.g. "English-Spanish"), or the word
--- "translation"/"traducci\xC3\xB3n" together with at least one known language.
-local function classifyDictionaryName(dict_name)
-	local lower_name = tostring(dict_name or ""):lower()
-	local matched_codes = {}
-
-	for _, rule in ipairs(LANGUAGE_RULES) do
-		if findLanguageInDictName(lower_name, rule) then
-			table.insert(matched_codes, rule.code)
-		end
-	end
-
-	local mentions_translation = lower_name:find("translat")
-		or lower_name:find("traducc")
-		or lower_name:find("traduc")
-
-	local is_translation_dict = (#matched_codes >= 2) or (mentions_translation and #matched_codes >= 1)
-
-	return is_translation_dict, matched_codes
-end
-
--- Scans installed dictionaries and automatically builds the list to query
--- for the quick "word -> translation" preview: every installed dictionary
--- that looks like a translation dictionary (see classifyDictionaryName)
--- and is relevant to the detected source language, ordered so the best
--- language match comes first. No user configuration involved.
-function FloatingDictionary:getTranslationDictionaries(word)
-	local source_lang = self:guessWordLanguage(word)
-	local installed = self:getInstalledDictionaryNames()
-
-	local matching = {}
-	local other_translation = {}
-
-	for _, dict_name in ipairs(installed) do
-		local is_translation_dict, matched_codes = classifyDictionaryName(dict_name)
-		if is_translation_dict then
-			local matches_source = false
-			for _, code in ipairs(matched_codes) do
-				if code == source_lang then
-					matches_source = true
-					break
-				end
-			end
-			if matches_source then
-				table.insert(matching, dict_name)
-			else
-				table.insert(other_translation, dict_name)
-			end
-		end
-	end
-
-	-- Dictionaries matching the detected source language first, then any
-	-- other translation dictionaries as a fallback (e.g. only one
-	-- translation dictionary is installed and the language guess was off).
-	local ordered = {}
-	for _, name in ipairs(matching) do
-		table.insert(ordered, name)
-	end
-	for _, name in ipairs(other_translation) do
-		table.insert(ordered, name)
-	end
-
-	return ordered
-end
-
--- Scans the StarDict data directories (same layout ReaderDictionary uses)
--- for installed dictionaries' display names, so the settings menu can list
--- them as checkable options without the user typing anything by hand.
-function FloatingDictionary:getInstalledDictionaryNames()
-	local names = {}
-	local seen = {}
-
-	if self.ui and self.ui.dictionary and self.ui.dictionary.enabled_dict_names then
-		for _, name in ipairs(self.ui.dictionary.enabled_dict_names) do
-			if not seen[name] then
-				table.insert(names, name)
-				seen[name] = true
-			end
-		end
-	end
-
-	local data_dir = (self.ui and self.ui.dictionary and self.ui.dictionary.data_dir)
-		or (G_defaults and G_defaults:readSetting("STARDICT_DATA_DIR"))
-		or (os.getenv("STARDICT_DATA_DIR"))
-		or (DataStorage:getDataDir() .. "/data/dict")
-
-	local function scanDir(path)
-		local ok, iter, dir_obj = pcall(lfs.dir, path)
-		if ok then
-			for name in iter, dir_obj do
-				if name ~= "." and name ~= ".." and name ~= "res" then
-					local fullpath = path .. "/" .. name
-					local attr = lfs.attributes(fullpath)
-					if attr and attr.mode == "directory" then
-						scanDir(fullpath)
-					elseif attr and attr.mode == "file" and fullpath:match("%.ifo$") then
-						local f = io.open(fullpath, "r")
-						if f then
-							local content = f:read("*all")
-							f:close()
-							local dictname = content:match("\nbookname=(.-)\r?\n") or content:match("^bookname=(.-)\r?\n")
-							if dictname and not seen[dictname] then
-								table.insert(names, dictname)
-								seen[dictname] = true
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-
-	scanDir(data_dir)
-	scanDir(data_dir .. "_ext")
-	table.sort(names)
-	return names
-end
-
--- Runs an sdcv lookup restricted to `dictionary_list`, returning the first
--- non-empty result. Compares dictionary names trimmed (not exact-string)
--- since sdcv's own res.dict can differ slightly from the .ifo bookname
--- shown in the settings menu; if nothing matches by name, falls back to the
--- first real result anyway, since sdcv was already restricted to this list.
-function FloatingDictionary:lookupInDictionaryList(word, dictionary_list)
-	if not word or word == "" or type(dictionary_list) ~= "table" or #dictionary_list == 0 then
-		return nil
-	end
-
-	local dict_inst = self.ui and self.ui.dictionary
-	if not dict_inst or not dict_inst.startSdcv then
-		return nil
-	end
-
-	local saved_msg = dict_inst.lookup_progress_msg
-	dict_inst.lookup_progress_msg = nil
-
-	local ok, results = pcall(function()
-		return dict_inst:startSdcv(word, dictionary_list, false)
-	end)
-
-	dict_inst.lookup_progress_msg = saved_msg
-
-	if not ok or not results or type(results) ~= "table" or #results == 0 then
-		return nil
-	end
-
-	for _, wanted_dict in ipairs(dictionary_list) do
-		local wanted_trimmed = trim(wanted_dict)
-		for _, res in ipairs(results) do
-			local definition = tostring(res.definition or ""):match("^%s*(.-)%s*$")
-			if trim(res.dict or "") == wanted_trimmed and not res.no_result and definition ~= "" then
-				return res
-			end
-		end
-	end
-
-	for _, res in ipairs(results) do
-		local definition = tostring(res.definition or ""):match("^%s*(.-)%s*$")
-		if not res.no_result and definition ~= "" then
-			return res
-		end
-	end
-
-	return nil
 end
 
 -- Preview construction -------------------------------------------------------
@@ -9300,86 +8694,39 @@ local function getResultCount(results)
 	return #results
 end
 
--- translation_first (default false) swaps which group leads when
--- rank_map is nil/empty -- currently never set to true by any caller
--- (the old "Language learner" display mode that used to pass true has
--- been removed). Kept as a parameter purely for backward compatibility
--- with the ordering logic below, which still uses it as the tie-break
--- grouping for unranked results.
---
--- rank_map (optional) is the { [dict_name] = rank_number } table built by
--- FloatingDictionary:getDictionaryRankMap(), reflecting the user's manually
--- configured "Dictionary order" (see genDictionaryOrderMenu). When present,
--- it takes priority over the definition/translation split above: results
--- are primarily ordered by ascending rank (lower number = shown first),
--- which works uniformly for definitions, translations, synonyms, antonyms,
--- etymology, conjugations, pronunciation, usage examples, thesauri, or any
--- other dictionary type -- the plugin never needs to know which kind a
--- dictionary is to place it correctly. Any result whose dictionary isn't in
--- rank_map (e.g. getDictionaryRankMap was unavailable, or a dictionary was
--- installed after the map was built) keeps its relative order via the
--- definition/translation fallback grouping, and sorts after every ranked
--- result -- so an incomplete or missing rank_map degrades gracefully to the
--- previous behavior instead of hiding anything.
-local function buildPreviewResults(results, translation_first, rank_map)
+-- The usable answers of a lookup, in the order the card pages through them: by
+-- the rank of their dictionary (see getDictionaryRankMap) and, within one
+-- dictionary, the entry for the word itself before entries that only list it as
+-- a synonym ("the" also leads to "jukes, the").
+local function buildPreviewResults(results, word, rank_map)
 	local preview_results = {}
 
 	if type(results) ~= "table" then
 		return preview_results
 	end
 
-	-- Split into "definition" and "translation-looking" dictionary results,
-	-- based on the dictionary's own name (classifyDictionaryName): even if
-	-- the user has a translation dictionary enabled as a regular KOReader
-	-- dictionary (mixed in with normal definition dictionaries), it gets
-	-- pushed to the end of the navigable pages instead of interleaved. Used
-	-- as the ordering when rank_map is absent, and as the tie-break/fallback
-	-- ordering for unranked results when rank_map is present.
-	local definition_results = {}
-	local translation_results = {}
-
-	-- Ignore no-result placeholders when at least one dictionary has a real
-	-- definition. This keeps navigation focused only on usable dictionary hits.
+	local folded_word = FloatingDictionary.foldCase(word)
 	for index, result in ipairs(results) do
-		if result and not result.no_result then
-			local entry = { result = result, source_index = index }
-			local is_translation_dict = classifyDictionaryName(result.dict)
-			if is_translation_dict then
-				table.insert(translation_results, entry)
-			else
-				table.insert(definition_results, entry)
-			end
+		-- "No result" placeholders would only add empty pages.
+		if not result.no_result then
+			table.insert(preview_results, {
+				result = result,
+				source_index = index,
+				rank = rank_map and rank_map[result.dict] or math.huge,
+				closeness = (result.word == word and 0)
+					or (FloatingDictionary.foldCase(result.word) == folded_word and 1)
+					or 2,
+			})
 		end
 	end
-
-	local first_group = translation_first and translation_results or definition_results
-	local second_group = translation_first and definition_results or translation_results
-
-	for _, entry in ipairs(first_group) do
-		table.insert(preview_results, entry)
-	end
-	for _, entry in ipairs(second_group) do
-		table.insert(preview_results, entry)
-	end
-
-	-- Manual "Dictionary order" takes priority when available: stable-sort
-	-- (Lua's table.sort isn't guaranteed stable, so ties are broken by the
-	-- fallback position computed above) by ascending rank, unranked results
-	-- keep their fallback position and sort after every ranked one.
-	if type(rank_map) == "table" and next(rank_map) ~= nil then
-		for fallback_pos, entry in ipairs(preview_results) do
-			entry.fallback_pos = fallback_pos
-			entry.rank = rank_map[entry.result.dict]
+	table.sort(preview_results, function(a, b)
+		if a.rank ~= b.rank then
+			return a.rank < b.rank
+		elseif a.closeness ~= b.closeness then
+			return a.closeness < b.closeness
 		end
-		table.sort(preview_results, function(a, b)
-			local rank_a = a.rank or math.huge
-			local rank_b = b.rank or math.huge
-			if rank_a ~= rank_b then
-				return rank_a < rank_b
-			end
-			return a.fallback_pos < b.fallback_pos
-		end)
-	end
+		return a.source_index < b.source_index
+	end)
 
 	-- When no dictionary matched, keep a single placeholder preview so the user
 	-- can still use the left action or open the original dictionary popup.
@@ -9393,33 +8740,40 @@ local function buildPreviewResults(results, translation_first, rank_map)
 	return preview_results
 end
 
--- Resolves the word that Word Review should actually remember for this
--- lookup: not the original text the user selected/tapped in the book (which
--- may be an inflected form -- plural, conjugation, gendered form, etc. --
--- e.g. "sensata"), but the real dictionary entry/headword the popup ends up
--- showing first (e.g. "sensatez"), exactly as buildPreviewResults would
--- order it for the actual popup. This keeps Word Review's later re-lookup
--- pointed at an entry that is guaranteed to exist in the dictionary, instead
--- of the original inflected form the dictionary had to resolve away from.
--- Falls back to the originally looked-up word (getSearchText's own
--- word-or-result.word logic) if, for any reason, no usable preview entry
--- can be determined -- so a lookup is never silently dropped from history.
-function FloatingDictionary:getResolvedLookupWord(word, results)
-	local ok, preview_results = pcall(
-		buildPreviewResults,
-		results,
-		false,
-		self:getDictionaryRankMap()
-	)
-
-	if ok and preview_results and preview_results[1] and preview_results[1].result then
-		local headword = preview_results[1].result.word
-		if headword and tostring(headword) ~= "" then
-			return self:getSearchText(headword, preview_results[1].result)
+-- Whether an entry is about the word that was looked up, or about another one
+-- that sdcv only found similar ("river" for "ripe"). FastDict marks its answers;
+-- without it, the headword has to be a form of the word.
+function FloatingDictionary:isSameWord(word, result)
+	if result.no_result then
+		return false
+	elseif result.is_similar_word ~= nil then
+		return not result.is_similar_word
+	end
+	local headword = FloatingDictionary.foldCase(result.word)
+	if headword == FloatingDictionary.foldCase(word) then
+		return true
+	end
+	for _, form in ipairs(engine_mod.similar_forms(word)) do
+		if headword == FloatingDictionary.foldCase(form) then
+			return true
 		end
 	end
+	return false
+end
 
-	return self:getSearchText(word, results and results[1])
+-- The word to save for a lookup: the headword of its entry ("river" for
+-- "rivers"), so that a review finds the same entry again. When the dictionaries
+-- only had words that look like it, the word itself.
+function FloatingDictionary:getWordToSave(word, result)
+	word = self:getSearchText(word)
+	local headword = result and result.word and self:isSameWord(word, result) and self:getSearchText(result.word)
+	return headword and headword ~= "" and headword or word
+end
+
+-- The same for a whole lookup: from the entry that the card shows first.
+function FloatingDictionary:getResolvedLookupWord(word, results)
+	local entries = buildPreviewResults(results, word, self:getDictionaryRankMap())
+	return self:getWordToSave(word, entries[1] and entries[1].result)
 end
 
 local function normalizeResultIndex(index, count)
@@ -9464,21 +8818,16 @@ end
 -- popup construction lives in renderCascadeFrame() so a breadcrumb tap can
 -- reuse it without re-running this decision.
 function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, dict_close_callback)
-	if #buildPreviewResults(results) <= 0 then
-		return true
-	end
-
 	-- Cascading is always on: any follow-up lookup stacks on top of the
 	-- previous one instead of just replacing it.
-	local is_cascade_step = (link ~= nil or self.pending_cascade_step)
-		and #self.cascade_history > 0
+	local is_cascade_step = self.pending_cascade_step and #self.cascade_history > 0
 	self.pending_cascade_step = false
 
-	-- A word picked inside an open definition arrives with no selection
-	-- boxes of its own; without them the card falls back to the plain
-	-- screen-edge position. Reuse the previous card's boxes so it keeps
-	-- exactly the position the user's settings gave it.
-	if is_cascade_step and (type(boxes) ~= "table" or #boxes == 0) then
+	-- A word picked inside an open definition has no selection boxes of its
+	-- own, and a link's box is relative to the definition, not the screen.
+	-- Reuse the previous card's boxes so the new one keeps exactly the
+	-- position the user's settings gave it.
+	if is_cascade_step then
 		local previous = self.cascade_history[#self.cascade_history]
 		if previous and previous.boxes then
 			boxes = previous.boxes
@@ -9573,6 +8922,17 @@ function FloatingDictionary:lookupSelectedWord(dict_self, text)
 	return true
 end
 
+-- A cross-reference tapped in a definition. KOReader looks it up in the
+-- dictionary it came from; the flag makes showPreview stack the answer on the
+-- open card, like a word selected in the definition.
+function FloatingDictionary:followDictionaryLink(dict_self, dictionary, link)
+	if dict_self and dict_self.onHtmlDictionaryLinkTapped then
+		self.pending_cascade_step = true
+		dict_self:onHtmlDictionaryLinkTapped(dictionary, link)
+	end
+	return true
+end
+
 -- Tapping a non-current breadcrumb word: close every card cascaded after it,
 -- then re-render that card. The target may or may not still be alive
 -- underneath (it survives unless it was dropped by the CASCADE_MAX_DEPTH
@@ -9610,7 +8970,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 
 	local preview_results = buildPreviewResults(
 		results,
-		false,
+		word,
 		self:getDictionaryRankMap()
 	)
 	local anchor_top = self.cascade_anchor_top
@@ -9766,7 +9126,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 						label = tab_label,
 						callback = function()
 							return self:runAction(
-								tab_action_id, dict_self, search_text, dict_close_callback)
+								tab_action_id, dict_self, search_text, dict_close_callback, result)
 						end,
 					})
 				elseif action.kind == "external_button" then
@@ -9835,14 +9195,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 					-- lookup can actually happen (see runAction).
 					needs_network = (action.id == ACTION_WIKIPEDIA or action.id == ACTION_TRANSLATE) or nil,
 					callback = function()
-						-- Only "Save for review" actually uses this; computed
-						-- lazily here (not for every action) since it's the
-						-- current dictionary result's own definition, already
-						-- HTML-stripped, used to seed Vocabulary Builder's
-						-- entry when that plugin is installed.
-						local definition_text = action.id == ACTION_VOCABULARY
-							and htmlToPlainText(result.definition, 500) or nil
-						return self:runAction(action.id, dict_self, search_text, dict_close_callback, definition_text)
+						return self:runAction(action.id, dict_self, search_text, dict_close_callback, result)
 					end,
 				})
 			end
@@ -9874,6 +9227,12 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 			kindle_tabs = kindle_tabs,
 			lookup_word_callback = function(text)
 				return self:lookupSelectedWord(dict_self, text)
+			end,
+			hold_outside_callback = function(ges)
+				return self:restartSelection(ges)
+			end,
+			link_tapped_callback = function(html_link)
+				return self:followDictionaryLink(dict_self, result.dict, html_link)
 			end,
 			actions = action_specs,
 			open_callback = function()
@@ -9966,7 +9325,7 @@ FloatingDictionary.showFootnotePreview = FloatingDictionary.showPreview
 function FloatingDictionary:showReviewPopup(word, results)
 	local preview_results = buildPreviewResults(
 		results,
-		false,
+		word,
 		self:getDictionaryRankMap()
 	)
 	local preview_count = #preview_results
@@ -10099,6 +9458,9 @@ function FloatingDictionary:showReviewPopup(word, results)
 			center_on_screen = true,
 			custom_title = _("Word to review"),
 			actions = action_specs,
+			hold_outside_callback = function(ges)
+				return self:restartSelection(ges)
+			end,
 			open_callback = nil,
 			prev_callback = function()
 				return showReviewResult(current_index - 1)
@@ -10160,13 +9522,12 @@ end
 -- FastDict: instant (in-process) dictionary lookups.
 --
 -- Hooks ReaderDictionary.rawSdcv -- a layer *below* the showDict patch this
--- plugin already installs above -- and answers exact-search lookups with
--- the in-process StarDict engine (engine.lua/stardict.lua/dictzip.lua).
--- Fuzzy searches, special query syntax, unsupported dictionaries, and any
--- engine error fall through to the original sdcv code path unchanged, so
--- this can only ever speed lookups up: the showDict patch above still sees
--- exactly the same shape of results it always did, from whichever path
--- produced them, and renders the floating popup exactly as before.
+-- plugin already installs above -- and answers lookups with the in-process
+-- StarDict engine (engine.lua/stardict.lua/dictzip.lua). Special query syntax,
+-- dictionaries in a format it cannot read, words that no dictionary has (sdcv
+-- then looks for similar ones) and any engine error go to the original sdcv
+-- code path, so the showDict patch above always sees the same kind of results,
+-- from whichever path produced them.
 --
 -- Kept as its own clearly-delimited section so it can be read/maintained
 -- independently of the popup/rendering code above: nothing in this section
@@ -10192,25 +9553,76 @@ function FloatingDictionary:setFastDictEnabled(enabled)
 	fastdict_shared.session_disabled = false
 end
 
--- Builds (memoized) the engine for a given ReaderDictionary instance: dict
--- dirs are its data_dir plus a sibling "_ext" dir when present, matching
--- how KOReader itself locates user-installed dictionaries alongside the
--- built-in ones.
+-- The engine, which reads the same folders as KOReader's own lookup: the
+-- dictionaries, and a sibling "_ext" folder for those of lower priority.
 function FloatingDictionary:getFastDictEngine(rd)
 	if not fastdict_shared.engine then
-		local dict_dirs = { rd.data_dir }
-		local dict_ext = rd.data_dir .. "_ext"
-		if lfs.attributes(dict_ext, "mode") == "directory" then
-			table.insert(dict_dirs, dict_ext)
-		end
 		local cache_dir = DataStorage:getDataDir() .. "/cache"
 		util.makePath(cache_dir)
 		fastdict_shared.engine = engine_mod.new({
-			dict_dirs = dict_dirs,
+			dict_dirs = { rd.data_dir, rd.data_dir .. "_ext" },
 			cache_dir = cache_dir,
 		})
 	end
 	return fastdict_shared.engine
+end
+
+-- Notes on each entry whether its word is another one that sdcv only found
+-- similar to words[index]; `known` holds the entries for the word itself.
+local function markSimilarWords(results, known)
+	for index, entries in ipairs(results or {}) do
+		local is_known = {}
+		for _, entry in ipairs(known and known[index] or {}) do
+			is_known[entry.dict .. "\n" .. entry.word] = true
+		end
+		for _, entry in ipairs(entries) do
+			entry.is_similar_word = known ~= nil and not is_known[entry.dict .. "\n" .. entry.word]
+		end
+	end
+end
+
+-- Adds what sdcv finds in the dictionaries that FastDict cannot read. sdcv is
+-- not left to look for similar words here: it would do so although another
+-- dictionary has the word. So it gets all the forms of each word, and every
+-- dictionary answers with the first one it knows, like FastDict's do.
+local function addSdcvResults(sdcv, found, words, dict_names, unread, similar, progress_msg)
+	local queries, word_index = {}, {}
+	for index, word in ipairs(words) do
+		local forms = similar and engine_mod.similar_forms(word) or {}
+		table.insert(forms, 1, word)
+		for _, form in ipairs(forms) do
+			table.insert(queries, form)
+			word_index[#queries] = index
+		end
+	end
+
+	local cancelled, answers = sdcv(queries, unread, false, progress_msg)
+	local answered_by = {}
+	for query_index, entries in ipairs(answers or {}) do
+		local index = word_index[query_index]
+		for _, entry in ipairs(index and entries or {}) do
+			local key = index .. "\n" .. entry.dict
+			answered_by[key] = answered_by[key] or query_index
+			if answered_by[key] == query_index then
+				table.insert(found[index], entry)
+			end
+		end
+	end
+
+	-- Back into the order in which the dictionaries were asked for.
+	for index, entries in ipairs(dict_names and found or {}) do
+		local ordered, seen = {}, {}
+		for _, name in ipairs(dict_names) do
+			for _, entry in ipairs(entries) do
+				if entry.dict == name and not seen[name] then
+					table.insert(ordered, entry)
+				end
+			end
+			seen[name] = true
+		end
+		found[index] = ordered
+	end
+	return cancelled
 end
 
 -- Installs the rawSdcv hook exactly once per app run (idempotent, like
@@ -10241,24 +9653,49 @@ function FloatingDictionary:patchFastDict()
 	local plugin = self
 
 	ReaderDictionary.rawSdcv = function(rd, words, dict_names, fuzzy_search, lookup_progress_msg)
-		if plugin:isFastDictEnabled() and not fastdict_shared.session_disabled and not fuzzy_search then
-			local t0 = os.clock()
-			local ok, results_or_err, reason = pcall(function()
-				return plugin:getFastDictEngine(rd):lookup_words(words, dict_names)
+		local function sdcv(...)
+			return fastdict_shared.orig_rawSdcv(rd, ...)
+		end
+
+		local found, unread
+		if plugin:isFastDictEnabled() and not fastdict_shared.session_disabled then
+			local ok, results, more = pcall(function()
+				return plugin:getFastDictEngine(rd):lookup_words(words, dict_names, fuzzy_search)
 			end)
-			if ok then
-				if results_or_err then
-					logger.dbg(string.format(
-						"FastDict: answered lookup in %.1f ms", (os.clock() - t0) * 1000))
-					return false, results_or_err
-				end
-				logger.dbg("FastDict: deferring to sdcv:", reason)
-			else
-				logger.warn("FastDict: engine error, disabled for this session:", results_or_err)
+			if not ok then
+				logger.warn("FastDict: engine error, disabled for this session:", results)
 				fastdict_shared.session_disabled = true
+			elseif results then
+				found, unread = results, more
+			else
+				logger.dbg("FastDict: deferring to sdcv:", more)
 			end
 		end
-		return fastdict_shared.orig_rawSdcv(rd, words, dict_names, fuzzy_search, lookup_progress_msg)
+		if not found then
+			local cancelled, results = sdcv(words, dict_names, fuzzy_search, lookup_progress_msg)
+			-- A pattern such as "riv*" asked for whatever it found.
+			if not fuzzy_search or engine_mod.is_special_query(words[1] or "") then
+				markSimilarWords(results)
+			end
+			return cancelled, results
+		end
+
+		local cancelled = #unread > 0 and addSdcvResults(
+			sdcv, found, words, dict_names, unread, fuzzy_search, lookup_progress_msg)
+		markSimilarWords(found)
+		local all_found = true
+		for _, entries in ipairs(found) do
+			all_found = all_found and #entries > 0
+		end
+		if cancelled or all_found or not fuzzy_search then
+			return cancelled, found
+		end
+
+		-- No dictionary has the word: sdcv looks for words that are like it.
+		local results
+		cancelled, results = sdcv(words, dict_names, true, lookup_progress_msg)
+		markSimilarWords(results, found)
+		return cancelled, results
 	end
 end
 

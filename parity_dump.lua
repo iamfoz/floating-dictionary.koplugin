@@ -1,11 +1,13 @@
 -- Dump engine lookup results as TSV (word index, dictionary, headword,
 -- definition) so they can be diffed against sdcv output.
--- Usage (from the plugin directory): luajit parity_dump.lua <dict_dir> <words_file>
+-- Usage (from the plugin directory): luajit parity_dump.lua <dict_dir> <words_file> [similar]
+-- With "similar" other forms of a word are tried too, as sdcv does without
+-- --exact-search; words that only look alike are left out.
 package.path = "./?.lua;" .. package.path
 local engine_mod = require("engine")
 
 local dir, words_file = arg[1], arg[2]
-assert(dir and words_file, "usage: parity_dump.lua <dict_dir> <words_file>")
+assert(dir and words_file, "usage: parity_dump.lua <dict_dir> <words_file> [similar]")
 
 local words = {}
 for w in io.lines(words_file) do
@@ -13,7 +15,7 @@ for w in io.lines(words_file) do
 end
 
 local e = engine_mod.new{ dict_dirs = { dir }, cache_dir = "/tmp" }
-local results, reason = e:lookup_words(words)
+local results, reason = e:lookup_words(words, nil, arg[3] == "similar")
 if not results then
     io.stderr:write("engine deferred: " .. tostring(reason) .. "\n")
     os.exit(2)

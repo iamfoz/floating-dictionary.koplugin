@@ -848,17 +848,15 @@ end
 -- remember where/how they encountered the word. Optional and best-effort:
 -- a nil/empty context here just means none was available for this save
 -- (e.g. no live text selection behind it), never an error condition.
-function WordReview:recordLookup(plugin, word, context)
-	if not word or word == "" then
-		return
-	end
-
+-- `context_word` is the word as it is written there ("rivers" for "river").
+-- Returns whether the word was saved.
+function WordReview:recordLookup(plugin, word, context, context_word)
 	local key = self:normalizeKey(word)
 	if key == "" then
-		return
+		return false
 	end
 
-	if context and context == "" then
+	if context == "" then
 		context = nil
 	end
 
@@ -876,6 +874,7 @@ function WordReview:recordLookup(plugin, word, context)
 		-- rather than erasing it.
 		if context then
 			entry.context = context
+			entry.context_word = context_word
 		end
 	else
 		history.words[key] = {
@@ -883,10 +882,11 @@ function WordReview:recordLookup(plugin, word, context)
 			count = 1,
 			last_ts = os.time(),
 			context = context,
+			context_word = context_word,
 		}
 	end
 
-	self:saveHistory(plugin, history)
+	return self:saveHistory(plugin, history)
 end
 
 -------------------------------------------------------------------------------
@@ -1207,6 +1207,7 @@ function WordReview:correctHistoryEntry(plugin, old_key, old_word, resolved_word
 		existing.word = resolved_word
 		if old_entry.context and old_entry.context ~= "" and (not existing.context or existing.context == "") then
 			existing.context = old_entry.context
+			existing.context_word = old_entry.context_word
 		end
 		-- merged entry is only mastered if both were
 		existing.mastered = (existing.mastered and old_entry.mastered) or nil
@@ -1216,6 +1217,7 @@ function WordReview:correctHistoryEntry(plugin, old_key, old_word, resolved_word
 			count = old_entry.count,
 			last_ts = old_entry.last_ts,
 			context = old_entry.context,
+			context_word = old_entry.context_word,
 			mastered = old_entry.mastered,
 		}
 	end
@@ -1533,6 +1535,7 @@ function WordReview:collectSavedWordRows(plugin)
 					count = tonumber(entry.count) or 1,
 					last_ts = tonumber(entry.last_ts) or 0,
 					context = entry.context,
+					context_word = entry.context_word,
 					mastered = entry.mastered and true or false,
 				})
 			end
@@ -2466,7 +2469,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			or _("(no context saved for this word)")
 		local italic_face = Font:getFace("NotoSans-Italic.ttf", 16)
 		local context_widget = buildHighlightedParagraph(
-			context_text, row.word, card_inner_w, Font:getFace("cfont", 16), italic_face, nil, true)
+			context_text, row.context_word or row.word, card_inner_w, Font:getFace("cfont", 16), italic_face, nil, true)
 		local reference_body_h = math.max(context_widget:getSize().h, Screen:scaleBySize(90)) * 1.45
 
 		local body_widget
