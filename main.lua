@@ -808,6 +808,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 		-- whatever language was active the first time the menu was built,
 		-- even after switching languages from the settings menu.
 		menu_items.floatingdictionary = {
+			text = _("Floating Dictionary"), -- for plugins that build menus of their own and only look at this
 			text_func = function() return _("Floating Dictionary") end,
 			sorting_hint = "setting",
 			sub_item_table = {
@@ -846,6 +847,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 	-- used by each sub_item_table_func submenu's own dynamic entries (e.g.
 	-- the "Language: %1" row in genAppearanceMenu).
 	menu_items.floatingdictionary = {
+		text = _("Floating Dictionary"),
 		text_func = function() return _("Floating Dictionary") end,
 		sorting_hint = "setting",
 		sub_item_table = {

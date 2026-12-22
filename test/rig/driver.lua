@@ -715,7 +715,7 @@ function t:crawl_menu()
     end
     local function visit(items, path, depth)
         for i, item in ipairs(items) do
-            local text = item.text or (item.text_func and eval(path .. "/#" .. i, "text_func", item.text_func)) or "?"
+            local text = item.text_func and eval(path .. "/#" .. i, "text_func", item.text_func) or item.text or "?"
             local row = { path = path .. "/" .. tostring(text), text = text, item = item }
             row.checked = item.checked_func and eval(row.path, "checked_func", item.checked_func)
             if item.enabled_func then
@@ -737,7 +737,7 @@ end
 local function find_label(menu, label)
     local index
     for i, item in ipairs(menu.item_table) do
-        local text = item.text or (item.text_func and item.text_func(menu))
+        local text = item.text_func and item.text_func(menu) or item.text -- in KOReader's order
         if text == label then
             return i
         elseif not index and type(text) == "string" and text:find(label, 1, true) then
