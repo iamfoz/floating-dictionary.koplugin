@@ -465,11 +465,6 @@ local function newArea(content)
 end
 
 local Card = InputContainer:extend({
-	-- UIManager offers gestures to the topmost window only, and to those with
-	-- this flag. The small menu lies above the card, which must still turn its
-	-- pages and take long-presses.
-	is_always_active = true,
-
 	-- The entry
 	word = "", -- the headword
 	pronunciation = nil, -- stands beside it, if the style takes it out of the definition
@@ -1272,6 +1267,11 @@ function Card:onClosePreview()
 	return self:onClose()
 end
 
+-- The screen was turned, and the word is somewhere else now.
+function Card:onScreenResize()
+	self:onClose()
+end
+
 function Card:onActionButton(action_index)
 	local entry = self.actions and self.actions[action_index]
 	if not entry then
@@ -1727,6 +1727,10 @@ function SmallMenu:onClose()
 	return true
 end
 
+function SmallMenu:onScreenResize()
+	self:onClose()
+end
+
 function SmallMenu:getWindowBehind()
 	local windows = UIManager._window_stack or {}
 	for i = #windows, 2, -1 do
@@ -1736,23 +1740,34 @@ function SmallMenu:getWindowBehind()
 	end
 end
 
--- This menu has no use for swipes and long-presses: they are meant for the
--- window right behind it (the dictionary card, or KOReader's own dictionary
--- window while the card is turned off), so they are handed to it. Just
--- returning false would not do: UIManager only offers gestures to the topmost
--- window and to always-active ones.
-function SmallMenu:passOn(ges)
+-- This menu has no use for swipes, long-presses and most keys, nor for taps
+-- beside it: they are meant for the window right behind it (the dictionary
+-- card, or KOReader's own dictionary window while the card is turned off), so
+-- they are handed to it. Just returning false would not do: UIManager only
+-- offers them to the topmost window.
+function SmallMenu:passOn(event_name, input)
 	local below = self:getWindowBehind()
 	if below and self.plugin and below ~= self.plugin.ui then
-		below:handleEvent(Event:new("Gesture", ges))
-	elseif self.plugin and ges and ges.ges == "hold" then
-		return self.plugin:restartSelection(ges) -- only the book behind it
+		below:handleEvent(Event:new(event_name, input))
+		if below.dict_frame and not UIManager:isWidgetShown(below) then
+			self:onClose() -- KOReader's window has closed, as it does for Shift and Back
+		end
+	elseif self.plugin and event_name == "Gesture" and input.ges == "hold" then
+		return self.plugin:restartSelection(input) -- only the book behind it
 	end
 	return true
 end
 
+function SmallMenu:onKeyPress(key)
+	return InputContainer.onKeyPress(self, key) or self:passOn("KeyPress", key)
+end
+
+function SmallMenu:onKeyRepeat(key)
+	return InputContainer.onKeyRepeat(self, key) or self:passOn("KeyRepeat", key)
+end
+
 function SmallMenu:onSwipeFollow(_arg, ges)
-	return self:passOn(ges)
+	return self:passOn("Gesture", ges)
 end
 
 -- A long-press on the menu itself is not meant for anything behind it. Where
@@ -1761,15 +1776,15 @@ end
 function SmallMenu:onHoldStartText(_arg, ges)
 	self.held_on_menu = ges and ges.pos and self.card and self.card.dimen
 		and not ges.pos:notIntersectWith(self.card.dimen)
-	return self.held_on_menu or self:passOn(ges)
+	return self.held_on_menu or self:passOn("Gesture", ges)
 end
 
 function SmallMenu:onHoldPanText(_arg, ges)
-	return self.held_on_menu or self:passOn(ges)
+	return self.held_on_menu or self:passOn("Gesture", ges)
 end
 
 function SmallMenu:onHoldReleaseText(_arg, ges)
-	return self.held_on_menu or self:passOn(ges)
+	return self.held_on_menu or self:passOn("Gesture", ges)
 end
 
 -- Tap-outside-to-close, but careful never to swallow a tap meant for the
@@ -1789,28 +1804,25 @@ function SmallMenu:onTapClose(_arg, ges)
 
 	-- 2. Tap landed on the dictionary card shown alongside this menu (its
 	-- own buttons, swipe-to-change-dictionary zone, etc.): never swallow
-	-- that here. Returning false lets it propagate down to the dictionary
-	-- popup underneath, which handles it itself -- this is what keeps the
-	-- dictionary fully interactive while this menu is still open, instead
-	-- of this menu's full-screen catch-all eating every tap not meant for
-	-- it.
+	-- that here. The dictionary popup underneath handles it itself -- this
+	-- is what keeps the dictionary fully interactive while this menu is
+	-- still open, instead of this menu's full-screen catch-all eating every
+	-- tap not meant for it.
 	local dict_popup = self.plugin and self.plugin.current_popup
 	local dict_dimen = dict_popup and dict_popup.container and dict_popup.container.dimen
 	if dict_dimen and not ges.pos:notIntersectWith(dict_dimen) then
-		return false
+		return self:passOn("Gesture", ges)
 	end
 
 	-- 3. Outside both boxes: close this menu, and let the tap go on to the
-	-- dictionary behind it, which closes as well. The card gets it from
-	-- UIManager; KOReader's own dictionary window, which is open while the card
-	-- is turned off, only gets it from here (also a tap on one of its buttons).
+	-- dictionary behind it, which closes as well. That may be KOReader's own
+	-- window, if the card is turned off, and the tap on one of its buttons.
 	local below = self:getWindowBehind()
 	self:onClose()
-	if below and below.dict_frame then
+	if below and self.plugin and below ~= self.plugin.ui then
 		below:handleEvent(Event:new("Gesture", ges))
-		return true
 	end
-	return false
+	return true
 end
 
 Card.SmallMenu = SmallMenu

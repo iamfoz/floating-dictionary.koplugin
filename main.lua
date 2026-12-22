@@ -337,13 +337,6 @@ local POPUP_BORDER_DARKNESS_MIN = 0.0
 local POPUP_BORDER_DARKNESS_MAX = 1.0
 local POPUP_BORDER_DARKNESS_STEP = 0.1
 
--- Hard cap on how many cards a cascade session keeps stacked at once. Once a
--- new lookup would exceed this, the oldest (bottom of the stack) card is
--- dropped to make room, sliding the window forward -- this is what keeps an
--- overeager chain of cross-references ("word -> word -> word -> ...") from
--- growing without bound. The breadcrumb's leading "..." communicates that
--- older steps exist even when they're no longer literally in the stack.
-local CASCADE_MAX_DEPTH = 4
 local ICON_SEARCH = "appbar.search"
 
 local SETTING_ENABLED = "floatingdictionary_enabled"
@@ -752,7 +745,11 @@ function FloatingDictionary:closeEverything()
 	if self.close_review_popup then
 		self.close_review_popup()
 	end
-	self:popCard()
+	if #self.cascade_history > 0 then
+		self:popCard()
+	else
+		self:closeActionMenu() -- a selection without a card belongs to a window or a menu of KOReader's
+	end
 end
 
 -- True while the user is looking at the plain page: nothing is open over it and
@@ -2657,18 +2654,18 @@ end
 -- clear it when Assistant's answer window (assistant_viewer) is closed.
 -- The class is wrapped once; the owner and dict_self are refreshed on every
 -- arm so a reloaded plugin instance always takes over.
-function FloatingDictionary:armAssistantHighlightCleanup(dict_self)
+-- Returns whether that window is there to wait for.
+function FloatingDictionary:armAssistantHighlightCleanup(dict_self, has_ended)
 	local ok, Viewer = pcall(require, "assistant_viewer")
 	if not ok or type(Viewer) ~= "table" or type(Viewer.onCloseWidget) ~= "function" then
-		return
+		return false
 	end
 
-	self.assistant_cleanup_pending = true
-	self.assistant_cleanup_dict_self = dict_self
+	self.assistant_cleanup = { dict_self = dict_self, has_ended = has_ended }
 	Viewer._floatingdictionary_owner = self
 
 	if Viewer._floatingdictionary_close_patched then
-		return
+		return true
 	end
 	Viewer._floatingdictionary_close_patched = true
 
@@ -2676,17 +2673,14 @@ function FloatingDictionary:armAssistantHighlightCleanup(dict_self)
 	Viewer.onCloseWidget = function(viewer, ...)
 		local result = original_onCloseWidget(viewer, ...)
 		local owner = Viewer._floatingdictionary_owner
-		if owner and owner.assistant_cleanup_pending then
-			owner.assistant_cleanup_pending = false
-			local pending_dict_self = owner.assistant_cleanup_dict_self
-			owner.assistant_cleanup_dict_self = nil
-			owner.selection_snapshot = nil
-			pcall(function()
-				owner:clearOriginalHighlight(pending_dict_self)
-			end)
+		local cleanup = owner and owner.assistant_cleanup
+		if cleanup then
+			owner.assistant_cleanup = nil
+			pcall(owner.endLookup, owner, cleanup.dict_self, cleanup.has_ended)
 		end
 		return result
 	end
+	return true
 end
 
 -- Runs a button from another plugin, tapped in the dictionary card. Closes
@@ -2704,12 +2698,10 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate)
 	end
 
 	-- Small menu (and the dictionary cards) vanish right away.
-	self:closeAllCards(false)
+	local has_ended = self:closeAllCards()
 
-	local is_assistant = self:isAssistantButtonId(candidate.id)
-	if is_assistant then
-		self:armAssistantHighlightCleanup(dict_self)
-	end
+	local waits_for_assistant = self:isAssistantButtonId(candidate.id)
+		and self:armAssistantHighlightCleanup(dict_self, has_ended)
 
 	local ok, err = pcall(candidate.callback)
 	if not ok then
@@ -2723,8 +2715,8 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate)
 		self.ui.highlight.hold_pos = nil
 	end
 
-	if not is_assistant then
-		self:armExternalHighlightCleanup(dict_self, before)
+	if not waits_for_assistant then
+		self:armExternalHighlightCleanup(dict_self, before, has_ended)
 	end
 	return true
 end
@@ -2732,12 +2724,12 @@ end
 -- Clears the selection/highlight of the original word once the window the
 -- external plugin opened is closed. If no new window shows up (the plugin
 -- did something without one), clears it after a short wait instead.
-function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
+function FloatingDictionary:armExternalHighlightCleanup(dict_self, before, has_ended)
 	local snapshot = self.selection_snapshot
 	local attempts = 8
 	local function poll()
-		if self.selection_snapshot ~= snapshot then
-			return -- another word has been looked up since
+		if self.selection_snapshot ~= snapshot or self.ui.highlight and self.ui.highlight.hold_pos then
+			return has_ended() -- the reader has selected something else since: that is not ours to clear
 		end
 
 		local new_widgets = {}
@@ -2759,8 +2751,9 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 				local result = w.onCloseWidget and w:onCloseWidget(...)
 				pending = pending - 1
 				if pending == 0 then
-					-- Perhaps it was only a "please wait" message.
-					attempts = 2
+					-- Perhaps it was only a "please wait" message. One that goes away
+					-- by itself may do so long before the real window opens.
+					attempts = w.timeout and 8 or 2
 					UIManager:scheduleIn(0.25, poll)
 				end
 				return result
@@ -2774,7 +2767,7 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before)
 		if attempts > 0 then
 			UIManager:scheduleIn(0.25, poll)
 		else
-			self:endLookup(dict_self)
+			self:endLookup(dict_self, has_ended)
 		end
 	end
 	UIManager:scheduleIn(0.2, poll)
@@ -3260,10 +3253,7 @@ end
 -- Closes and removes the single topmost card, without touching anything
 -- below it (which is already alive and simply becomes visible again).
 -- Returns the cascade_history frame that was removed, if any.
--- @param invoke_callback (default true) whether to fire that frame's own
---        dict_close_callback; pass false when ownership of it is being
---        handed off elsewhere (e.g. to the native dictionary popup).
-function FloatingDictionary:closeStackTop(invoke_callback)
+function FloatingDictionary:closeStackTop()
 	local stack = self.popup_stack
 	if not stack or #stack == 0 then
 		-- Nothing left in popup_stack to animate/close (e.g. this card was
@@ -3275,7 +3265,7 @@ function FloatingDictionary:closeStackTop(invoke_callback)
 		-- and is what was causing the freeze/crash when returning via the
 		-- breadcrumb.
 		local frame = table.remove(self.cascade_history)
-		if invoke_callback ~= false and frame and frame.dict_close_callback then
+		if frame and frame.dict_close_callback then
 			pcall(frame.dict_close_callback)
 		end
 		return frame
@@ -3288,7 +3278,7 @@ function FloatingDictionary:closeStackTop(invoke_callback)
 	self.current_popup = stack[#stack]
 
 	local frame = table.remove(self.cascade_history)
-	if invoke_callback ~= false and frame and frame.dict_close_callback then
+	if frame and frame.dict_close_callback then
 		pcall(frame.dict_close_callback)
 	end
 	return frame
@@ -3328,12 +3318,25 @@ function FloatingDictionary:keepActionMenuOnTop()
 	UIManager:show(menu)
 end
 
--- Closes every card in the stack, bottom to top. Used when a brand new
--- (non-cascaded) lookup starts and should replace the whole trail.
-function FloatingDictionary:closeAllCards(invoke_callbacks)
+-- Closes the small menu and every card, and forgets the trail. The word stays
+-- selected in the book, as some actions still need it; endLookup() ends that.
+-- Returns what is to be called then: a function that tells those who wait for
+-- the end of one of the lookups, and does so only once.
+function FloatingDictionary:closeAllCards()
 	self:closeActionMenu()
+	local frames = self.cascade_history
+	self.cascade_history = {}
+	self.pending_cascade_step = false
 	while self.popup_stack and #self.popup_stack > 0 do
-		self:closeStackTop(invoke_callbacks)
+		self:closeStackTop()
+	end
+	return function()
+		while #frames > 0 do
+			local frame = table.remove(frames)
+			if frame.dict_close_callback then
+				pcall(frame.dict_close_callback)
+			end
+		end
 	end
 end
 
@@ -3342,11 +3345,9 @@ end
 -- book highlight/selection tied to the root lookup.
 function FloatingDictionary:popCard()
 	local dict_self = self.cascade_dict_self
-	self:closeAllCards()
-	self.cascade_history = {}
+	local has_ended = self:closeAllCards()
 	self.cascade_dict_self = nil
-	self.pending_cascade_step = false
-	self:endLookup(dict_self)
+	self:endLookup(dict_self, has_ended)
 
 	return true
 end
@@ -3364,12 +3365,30 @@ end
 
 -- The user long-pressed the page while a card or the small menu was open:
 -- close them and pass the gesture on, so the new selection starts as if they
--- had never been there. The drag and the release that follow reach the reader
--- by themselves, because no window is left above it.
+-- had never been there. It is for the page, or for the footnote or Wikipedia
+-- article that lies over it. The drag and the release that follow find their
+-- way there by themselves.
 function FloatingDictionary:restartSelection(ges)
 	self:closeEverything()
-	self.ui:handleEvent(Event:new("Gesture", ges))
+	UIManager:sendEvent(Event:new("Gesture", ges))
 	return true
+end
+
+-- Whether KOReader's own dictionary window is open. To become larger, when two
+-- fingers are spread on it, it looks its word up once more, for a new window that
+-- has not started yet.
+function FloatingDictionary:isDictionaryWindowOpen()
+	local DictQuickLookup = require("ui/widget/dictquicklookup")
+	local request = DictQuickLookup.temp_large_window_request
+	if request and request.dict_index then
+		return true
+	end
+	for _i, window in ipairs(DictQuickLookup.window_list) do
+		if not window.is_wiki then
+			return true
+		end
+	end
+	return false
 end
 
 -- Dictionary interception ----------------------------------------------------
@@ -3450,7 +3469,7 @@ function FloatingDictionary:patchDictionary()
 		-- typed or picked in a footnote or a definition: there is nothing to
 		-- highlight or annotate then.
 		local is_book_selection = dict_self.highlight ~= nil and not plugin.pending_cascade_step
-		if is_book_selection and not plugin.native_dict_popup_active and plugin:isSmallMenuEnabled() then
+		if is_book_selection and not plugin:isDictionaryWindowOpen() and plugin:isSmallMenuEnabled() then
 			UIManager:scheduleIn(0.05, function()
 				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
 			end)
@@ -3478,7 +3497,9 @@ function FloatingDictionary:patchDictionary()
 			return plugin.original_showDict(dict_self, word, results, boxes, link, wrapped_close_callback)
 		end
 
-		plugin:rememberSelection(dict_self)
+		if not plugin.pending_cascade_step then -- otherwise it is still the one of the first step
+			plugin:rememberSelection(dict_self, word)
+		end
 
 		if dict_self.dismissLookupInfo then
 			pcall(function()
@@ -3677,9 +3698,9 @@ end
 --
 -- dict_self is the ReaderDictionary instance showDict was called on (used
 -- only to reach dismissLookupInfo / the shared highlight instance, exactly
--- like the rest of this file); dict_close_callback is whatever KOReader's
--- own lookup machinery expects to be invoked once whichever action the user
--- picks (Highlight/Add Note) is done with.
+-- like the rest of this file); dict_close_callback is not called from here:
+-- the card, or KOReader's window, stays open beside this menu and tells when
+-- the lookup has ended.
 function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
 	-- Snapshot the live selection now, same as the normal dictionary flow
 	-- does a little further down showDict: by the time the user actually
@@ -3688,7 +3709,7 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 	-- opens/closes), so highlightSelection/addNoteForSelection restore from
 	-- this snapshot via restoreSelection rather than relying on it still
 	-- being live.
-	local snapshot = self:rememberSelection(dict_self)
+	local snapshot = self:rememberSelection(dict_self, word)
 
 	-- Replace any action menu already on screen (e.g. from a previous
 	-- selection) rather than stacking a second one.
@@ -3702,7 +3723,6 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		selected = snapshot and snapshot.selected_text,
 		results = results,
 		boxes = boxes,
-		dict_close_callback = dict_close_callback,
 	}
 
 	-- Buttons shown are entirely user-configurable (up to
@@ -3806,7 +3826,7 @@ end
 -- (the small menu just closed and the underlying dictionary popup was left
 -- in a stale, half-active state -- the "stuck small menu" symptom).
 function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
-	local word, results, dict_close_callback = lookup.word, lookup.results, lookup.dict_close_callback
+	local word, results = lookup.word, lookup.results
 	-- Wikipedia / Translate need a working connection, same as runAction
 	-- above: don't close the small action menu until NetworkMgr:runWhenOnline
 	-- confirms we're actually online, so declining the "connect to wifi?"
@@ -3815,7 +3835,7 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
 		local NetworkMgr = require("ui/network/manager")
 		NetworkMgr:runWhenOnline(function()
 			self:closeActionMenu()
-			self:lookupWikipedia(dict_self, word, dict_close_callback)
+			self:lookupWikipedia(dict_self, word, lookup.boxes)
 		end)
 		return true
 	elseif action_id == ACTION_TRANSLATE then
@@ -3845,9 +3865,6 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
 		local matched = false
 		for _, candidate in ipairs(ext_specs) do
 			if self:getExternalButtonKey(candidate) == action.ext_key then
-				if self:isAssistantButtonId(candidate.id) then
-					self:armAssistantHighlightCleanup(dict_self)
-				end
 				self:closeActionMenu()
 				local ok, err = pcall(candidate.callback)
 				if not ok then
@@ -3868,14 +3885,13 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
 	if action_id == ACTION_HIGHLIGHT then
 		-- Do not clear the selection before highlighting -- ReaderHighlight
 		-- needs the original selected_text/hold_pos to create the annotation.
-		return self:highlightSelection(dict_self, dict_close_callback)
+		return self:highlightSelection(dict_self)
 	elseif action_id == SMALL_MENU_ACTION_ADD_NOTE then
-		return self:addNoteForSelection(dict_self, dict_close_callback)
+		return self:addNoteForSelection(dict_self)
 	elseif action_id == ACTION_VOCABULARY then
 		return self:addSelectionToWordReview(lookup.review_word, lookup.selected)
 	elseif action_id == ACTION_SEARCH_BOOK then
-		self:endLookup(dict_self, dict_close_callback)
-		return self:showSearchDialog(self:getSearchText(word))
+		return self:searchBook(dict_self, self:getSearchText(word), self:closeAllCards())
 	end
 
 	return true
@@ -3972,7 +3988,7 @@ end
 -- "Highlight / Add Note / Search" prompt itself uses for its own "Add Note"
 -- option, so note-taking behaves identically (same edit dialog, same
 -- storage) whether it was reached from there or from this card.
-function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
+function FloatingDictionary:addNoteForSelection(dict_self)
 	local highlight = self:restoreSelection(dict_self)
 
 	if not highlight then
@@ -4003,12 +4019,11 @@ function FloatingDictionary:addNoteForSelection(dict_self, dict_close_callback)
 	UIManager:scheduleIn(0.05, function()
 		local ok, err = pcall(function()
 			highlight:addNote()
+			-- KOReader may first ask for the style, and needs the selection for that. Up to v2025.10 it never asks.
+			self.selection_in_use = highlight.showHighlightPrompt and highlight.selected_text
 		end)
 
 		self.selection_snapshot = nil
-		if dict_close_callback then
-			pcall(dict_close_callback)
-		end
 
 		if not ok then
 			logger.warn("FloatingDictionary: addNoteForSelection failed:", err)
@@ -4071,7 +4086,9 @@ function FloatingDictionary:clearOriginalHighlight(dict_self)
 	-- Not dict_self.highlight: KOReader drops that reference when a
 	-- cross-reference is followed, while the word is still marked in the book.
 	local highlight = self.ui and self.ui.highlight
-	if highlight then
+	local selected = highlight and highlight.selected_text
+	-- KOReader may still be asking for the style of the highlight that it is to become.
+	if highlight and not (selected and selected == self.selection_in_use) then
 		-- KOReader only forgets the selection while this is set.
 		highlight.hold_pos = highlight.hold_pos or highlight.selected_text
 		pcall(highlight.clear, highlight)
@@ -4102,6 +4119,14 @@ function FloatingDictionary:getSearchText(word, result)
 	end
 
 	return trim(text)
+end
+
+-- A search in the book ends the look-up. KOReader's windows would hide the places that are found, and take their marks
+-- away when they are closed.
+function FloatingDictionary:searchBook(dict_self, search_text, dict_close_callback)
+	require("ui/widget/dictquicklookup"):onHoldClose(true) -- all of them, without touching the selection
+	self:endLookup(dict_self, dict_close_callback)
+	return self:showSearchDialog(search_text)
 end
 
 function FloatingDictionary:showSearchDialog(search_text)
@@ -4198,9 +4223,14 @@ function FloatingDictionary:getActiveHighlight(dict_self)
 	return fallback
 end
 
-function FloatingDictionary:rememberSelection(dict_self)
+-- word: what is looked up. KOReader says if it has been selected in the book; only older versions do not for a phrase. Any
+-- other selection is a leftover, such as the text of a highlight after "Copy" in its menu, or the place of a long-press
+-- that did not hit a word: it has nothing to do with a word that was typed in.
+function FloatingDictionary:rememberSelection(dict_self, word)
 	local highlight = self:getActiveHighlight(dict_self)
-	if not highlight then
+	local selected = highlight and highlight.selected_text
+	if not highlight or not dict_self.highlight
+		and not (selected and dict_self:cleanSelection(util.cleanupSelectedText(selected.text or "")) == word) then
 		self.selection_snapshot = nil
 		return nil
 	end
@@ -4284,6 +4314,9 @@ function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
 	end
 
 	if not (highlight.selected_text and highlight.selected_text.pos0 and highlight.selected_text.pos1) then
+		if dict_close_callback then
+			self:endLookup(dict_self, dict_close_callback)
+		end
 		return self:notify(_("No selection to highlight."))
 	end
 
@@ -4296,6 +4329,7 @@ function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
 						pcall(dict_close_callback, ...)
 					end
 				end)
+				self.selection_in_use = highlight.selected_text -- nil, unless KOReader asks for the style first
 			elseif type(highlight.saveHighlight) == "function" then
 				local index = highlight:saveHighlight(true)
 				if type(highlight.clear) == "function" then
@@ -4316,23 +4350,26 @@ function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
 	return true
 end
 
--- Opens the Wikipedia articles found for the card's word. KOReader calls the
+-- Opens the Wikipedia articles found for the card's word, in a window that leaves
+-- the word in the book visible (boxes: its place on the screen). KOReader calls the
 -- function given with its LookupWikipedia event when they are closed: the word
 -- stays marked in the book until then.
-function FloatingDictionary:lookupWikipedia(dict_self, search_text, dict_close_callback)
+function FloatingDictionary:lookupWikipedia(dict_self, search_text, boxes, dict_close_callback)
 	local function finish()
-		-- With the small menu the card is still open, and ends the lookup itself.
-		if #self.popup_stack == 0 then
+		-- With the small menu the card is still open, or KOReader's window if the
+		-- card is turned off. Both end the lookup themselves, and their "Highlight"
+		-- needs the selection.
+		if #self.popup_stack == 0 and not self:isDictionaryWindowOpen() then
 			self:endLookup(dict_self, dict_close_callback)
+		elseif dict_close_callback then
+			pcall(dict_close_callback)
 		end
 	end
 
 	search_text = trim(search_text)
 	if search_text ~= "" and self.ui and self.ui.wikipedia then
-		local highlight = self:restoreSelection(dict_self)
-		local selected = highlight and highlight.selected_text
-		self.ui:handleEvent(Event:new("LookupWikipedia",
-			search_text, false, selected and selected.sboxes, false, nil, finish))
+		self:restoreSelection(dict_self)
+		self.ui:handleEvent(Event:new("LookupWikipedia", search_text, false, boxes, false, nil, finish))
 		-- KOReader v2024.11 does not take the function yet.
 		local info = debug.getinfo(self.ui.wikipedia.onLookupWikipedia, "u")
 		if info and info.nparams < 7 then
@@ -4558,14 +4595,12 @@ end
 
 -- `lookup` is the card's step in cascade_history, `result` the entry it shows.
 function FloatingDictionary:runAction(action_id, dict_self, search_text, lookup, result)
-	local dict_close_callback = lookup.dict_close_callback
 	-- The card that triggered this was already closed by onActionButton;
 	-- any cards still stacked underneath it are no longer needed either,
 	-- since choosing an action (Highlight, Wikipedia, Search, ...) ends the
-	-- whole lookup session. Their own dict_close_callbacks are skipped since
-	-- dict_close_callback (this action's own) is about to run instead.
+	-- whole lookup session.
 	local function proceed()
-		self:closeAllCards(false)
+		local dict_close_callback = self:closeAllCards()
 
 		if action_id == ACTION_HIGHLIGHT then
 			-- Do not clear the selection before highlighting. ReaderHighlight
@@ -4573,7 +4608,7 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, lookup,
 			-- annotation.
 			return self:highlightSelection(dict_self, dict_close_callback)
 		elseif action_id == ACTION_WIKIPEDIA then
-			return self:lookupWikipedia(dict_self, search_text, dict_close_callback)
+			return self:lookupWikipedia(dict_self, search_text, lookup.boxes, dict_close_callback)
 		elseif action_id == ACTION_VOCABULARY then
 			self:addSelectionToWordReview(self:getWordToSave(search_text, result), lookup.selected)
 			self:endLookup(dict_self, dict_close_callback)
@@ -4584,8 +4619,7 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, lookup,
 		end
 
 		-- Default: fulltext search in the book.
-		self:endLookup(dict_self, dict_close_callback)
-		return self:showSearchDialog(search_text)
+		return self:searchBook(dict_self, search_text, dict_close_callback)
 	end
 
 	-- Wikipedia and Translate are the only two actions here that need a
@@ -4852,6 +4886,7 @@ function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, d
 		boxes = boxes,
 		link = link,
 		selected = selected,
+		highlight = dict_self.highlight, -- KOReader drops it when a cross-reference is followed
 		dict_close_callback = dict_close_callback,
 	}
 
@@ -4860,30 +4895,30 @@ function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, d
 		-- the one currently shown, which stays open underneath it (renderCascadeFrame
 		-- pushes rather than replaces). Don't touch popup_stack here.
 		table.insert(self.cascade_history, frame)
-
-		-- Depth cap: rather than growing forever, slide the window forward
-		-- by dropping the oldest (bottom-most, most hidden) card.
-		if #self.cascade_history > CASCADE_MAX_DEPTH then
-			table.remove(self.cascade_history, 1)
-			local dropped = table.remove(self.popup_stack, 1)
-			if dropped then
-				pcall(function()
-					UIManager:close(dropped)
-				end)
-			end
-		end
 	else
 		-- Brand new (non-cascaded) lookup: close the whole stack and start
 		-- (or restart) the trail fresh. Its own selection boxes decide
 		-- top/bottom anchoring for the whole session.
-		self:closeAllCards()
+		self:closeAllCards()()
+		if self.assistant_cleanup then -- its answer has never come, or is still open
+			self.assistant_cleanup.has_ended()
+			self.assistant_cleanup = nil
+		end
 		self.cascade_history = { frame }
 		self.cascade_anchor_top = Card.hasMoreRoomAbove(boxes)
 	end
 
 	self.cascade_dict_self = dict_self
+	self:renderCascadeFrame()
 
-	return self:renderCascadeFrame()
+	-- A tap made out of impatience during a long look-up is not meant for the
+	-- card. KOReader does the same.
+	local started_at = dict_self._lookup_start_time
+	if started_at and not results.lookup_cancelled
+		and require("ui/time").now() - started_at > dict_self.quick_dismiss_before_delay then
+		Device.input:inhibitInputUntil(true)
+	end
+	return true
 end
 
 -- Fired by a card's onHoldReleaseOnCard when the user selects a word inside an
@@ -4947,10 +4982,7 @@ function FloatingDictionary:followDictionaryLink(dict_self, dictionary, link)
 end
 
 -- Tapping a non-current breadcrumb word: close every card cascaded after it,
--- then re-render that card. The target may or may not still be alive
--- underneath (it survives unless it was dropped by the CASCADE_MAX_DEPTH
--- limit), so this always explicitly re-renders it instead of assuming it's
--- already showing. Tapping the current (bold, last) word is a no-op.
+-- then re-render that card. Tapping the current (bold, last) word is a no-op.
 function FloatingDictionary:onBreadcrumbSelect(index)
 	if type(index) ~= "number" or index < 1 or index >= #self.cascade_history then
 		return true
@@ -4978,8 +5010,8 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 	end
 
 	local dict_self = self.cascade_dict_self
-	local word, results, boxes, link, dict_close_callback =
-		top.word, top.results, top.boxes, top.link, top.dict_close_callback
+	local word, results, boxes, link = top.word, top.results, top.boxes, top.link
+	dict_self.highlight = top.highlight -- the buttons of other plugins ask for it
 
 	local preview_results = buildPreviewResults(
 		results,
@@ -5056,15 +5088,13 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		opened_full_popup = true
 		-- Escalating to the full native dictionary window ends the whole
 		-- cascade: close every stacked card (this one and any older ones
-		-- still underneath it). Their dict_close_callbacks are skipped;
-		-- this frame's own dict_close_callback is handed off below instead.
-		self:closeAllCards(false)
+		-- still underneath it). The window tells those who wait for the end.
+		local dict_close_callback = self:closeAllCards()
 		popup = nil
 
 		local preview_index = normalizeResultIndex(index or current_index, preview_count)
 		local source_index = preview_results[preview_index] and preview_results[preview_index].source_index or 1
 		local selected_results = reorderResultsFromIndex(results, source_index)
-		self.cascade_history = {}
 		return self:showOriginalDictionaryPopup(dict_self, word, selected_results, boxes, link, dict_close_callback)
 	end
 
@@ -5081,6 +5111,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 
 	local function showResult(index)
 		current_index = normalizeResultIndex(index, preview_count)
+		top.index = current_index -- to find it again when going back in the trail
 		local preview_entry = preview_results[current_index] or preview_results[1] or {}
 		local result = preview_entry.result or {}
 		local search_text = self:getSearchText(word, result)
@@ -5301,7 +5332,7 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		return true
 	end
 
-	return showResult(1)
+	return showResult(top.index or 1)
 end
 
 -- Backwards-compatible alias for older local edits/references.
