@@ -3982,9 +3982,7 @@ function FloatingDictionary:addToMainMenu(menu_items)
 					text_func = function() return _("About") end,
 					keep_menu_open = true,
 					callback = function()
-						-- Required here (not at module scope): this file is at
-						-- LuaJIT's 200-local ceiling, see the note at the top.
-						require("floatingdictionary_about").show()
+						self:showAbout()
 					end,
 				},
 			},
@@ -4049,11 +4047,20 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				text_func = function() return _("About") end,
 				keep_menu_open = true,
 				callback = function()
-					require("floatingdictionary_about").show()
+					self:showAbout()
 				end,
 			},
 		},
 	}
+end
+
+-- "About": the author's page, and above their words "Version Major.Minor.Bugfix build <git short hash>" (without the
+-- build when the plugin runs from a checkout, see _build.lua).
+function FloatingDictionary:showAbout()
+	local version, build, repo_url = Updater.getVersionInfo()
+	local version_line = build and T(_("Version %1 build %2"), version, build) or T(_("Version %1"), version)
+	-- Required here and not at the top: this file is close to LuaJIT's limit of 200 locals.
+	require("floatingdictionary_about").show(version_line .. "\n" .. T(_("Updates are checked at: %1"), repo_url))
 end
 
 -- Settings menu, reorganized into logical groups -------------------------

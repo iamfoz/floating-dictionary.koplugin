@@ -895,6 +895,18 @@ function M.checkSilentForUpdates(use_beta)
     end
 end
 
+--- Current plugin version (from _meta.lua) and git short hash of the build
+-- (from _build.lua; nil when not stamped), plus the repository the updater
+-- checks for releases. Used by the About dialog.
+function M.getVersionInfo()
+    local build
+    local ok, b = pcall(dofile, _plugin_dir .. "/_build.lua")
+    if ok and type(b) == "table" and type(b.commit) == "string" and b.commit:match("^%x+$") then
+        build = b.commit
+    end
+    return _currentVersion(), build, string.format("https://github.com/%s/%s", GITHUB_OWNER, GITHUB_REPO)
+end
+
 M._cleanReleaseNotes = _cleanReleaseNotes
 M._formatInlineNotes = _formatInlineNotes
 M._showUpdateDialog = _showUpdateDialog

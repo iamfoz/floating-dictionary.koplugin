@@ -1,0 +1,8 @@
+# What Git packs for readers (tools/build_release.sh, and GitHub's own zip files).
+_build.lua       export-subst
+.gitattributes   export-ignore
+.gitignore       export-ignore
+parity_dump.lua  export-ignore
+run_tests.lua    export-ignore
+test             export-ignore
+tools            export-ignore

@@ -589,11 +589,20 @@ msgstr "Update failed: the download address is not a secure (https) URL."
 msgid "Update install failed: %1"
 msgstr "Update install failed: %1"
 
+msgid "Updates are checked at: %1"
+msgstr "Updates are checked at: %1"
+
 msgid "Use book font (default)"
 msgstr "Use book font (default)"
 
 msgid "Use this style"
 msgstr "Use this style"
+
+msgid "Version %1"
+msgstr "Version %1"
+
+msgid "Version %1 build %2"
+msgstr "Version %1 build %2"
 
 msgid "View full release notes"
 msgstr "View full release notes"

@@ -3,8 +3,9 @@ floatingdictionary_about.lua -- the plugin's "About" panel.
 
 A centered popup (white rounded card with free space around it, Close button;
 tap outside the card or Back to close) showing a logo (a big "F" drawn with
-box characters) and, below it, the text found in about_text.txt (same folder
-as this file). Logo and text scroll together when they do not fit.
+box characters) and, below it, the version and the text found in
+about_text.txt (same folder as this file). All of it scrolls together when it
+does not fit.
 
 Just paste or type your text in about_text.txt, nothing else: no blank
 lines, no formatting. Each line of the file becomes a paragraph, and the
@@ -12,7 +13,7 @@ panel spaces, centers and wraps everything automatically. An empty file
 shows only the logo. No links, no QR code.
 
 USAGE
-    require("floatingdictionary_about").show()
+    require("floatingdictionary_about").show(version_text)
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -78,7 +79,8 @@ local function readAboutText()
 	return table.concat(paragraphs, "\n\n")
 end
 
-function About.show()
+-- version_text: the lines between the logo and the text, or nil.
+function About.show(version_text)
 	local Button = require("ui/widget/button")
 	local CenterContainer = require("ui/widget/container/centercontainer")
 	local Font = require("ui/font")
@@ -89,6 +91,7 @@ function About.show()
 	local HorizontalSpan = require("ui/widget/horizontalspan")
 	local InputContainer = require("ui/widget/container/inputcontainer")
 	local Size = require("ui/size")
+	local TextBoxWidget = require("ui/widget/textboxwidget")
 	local TextWidget = require("ui/widget/textwidget")
 	local VerticalGroup = require("ui/widget/verticalgroup")
 	local VerticalSpan = require("ui/widget/verticalspan")
@@ -156,12 +159,21 @@ function About.show()
 		logo_block,
 	})
 
+	if version_text then
+		scroll_content[#scroll_content + 1] = VerticalSpan:new({ width = gap })
+		scroll_content[#scroll_content + 1] = TextBoxWidget:new({
+			text = version_text,
+			face = Font:getFace("cfont", 16),
+			width = inner_w,
+			alignment = "center",
+		})
+	end
+
 	local about_text = readAboutText()
 	local text_widget
 	if about_text then
 		scroll_content[#scroll_content + 1] = VerticalSpan:new({ width = gap * 2 })
 		if ok_sc and ScrollableContainer then
-			local TextBoxWidget = require("ui/widget/textboxwidget")
 			scroll_content[#scroll_content + 1] = TextBoxWidget:new({
 				text = about_text,
 				face = Font:getFace("cfont", 20),
