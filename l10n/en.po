@@ -28,6 +28,9 @@ msgstr "(no context saved for this word)"
 msgid "+Vocab"
 msgstr "+Vocab"
 
+msgid "About"
+msgstr "About"
+
 msgid "Add Note"
 msgstr "Add Note"
 
@@ -105,6 +108,9 @@ msgstr "Choose up to 3 buttons for the small selection menu (shown when you sele
 
 msgid "Classic"
 msgstr "Classic"
+
+msgid "Close"
+msgstr "Close"
 
 msgid "Context"
 msgstr "Context"
@@ -297,6 +303,9 @@ msgstr "Later"
 
 msgid "Line thickness in pixels (%1-%2)."
 msgstr "Line thickness in pixels (%1-%2)."
+
+msgid "Link copied to clipboard"
+msgstr "Link copied to clipboard"
 
 msgid "Manage saved words"
 msgstr "Manage saved words"

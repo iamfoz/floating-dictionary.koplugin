@@ -2266,6 +2266,16 @@ function FloatingDictionaryPopup:init()
 		self.key_events = {
 			Close = { { Device.input.group.Back } },
 			Follow = { { "Press" } },
+			-- Physical page-turn keys. The inner ScrollHtmlWidget already maps
+			-- PgFwd/PgBack to scroll down/up inside the current definition and
+			-- (as a child) sees the key first; it only lets the key bubble up
+			-- to this popup once it can't scroll any further. These two
+			-- entries catch exactly that case and move to the next/previous
+			-- dictionary, mirroring west/east swipes (and KOReader's own
+			-- DictQuickLookup). Without them the key fell through to the
+			-- reader underneath and never reached the next dictionary.
+			ReadPrevResult = { { Device.input.group.PgBack } },
+			ReadNextResult = { { Device.input.group.PgFwd } },
 		}
 	end
 
@@ -3148,6 +3158,25 @@ function FloatingDictionaryPopup:onNextDictionary()
 	return true
 end
 
+-- Physical PgFwd/PgBack reaching the popup itself means the definition body
+-- is already at its end (PgFwd) or start (PgBack): the inner scroll widget
+-- consumes the key otherwise. Same code path as the swipe gestures.
+-- With a single result there is nothing to switch to, so the key is left
+-- unhandled and behaves exactly as before.
+function FloatingDictionaryPopup:onReadNextResult()
+	if not self.result_count or self.result_count <= 1 then
+		return false
+	end
+	return self:onNextDictionary()
+end
+
+function FloatingDictionaryPopup:onReadPrevResult()
+	if not self.result_count or self.result_count <= 1 then
+		return false
+	end
+	return self:onPrevDictionary()
+end
+
 function FloatingDictionaryPopup:onShowButtonSettings()
 	UIManager:close(self)
 	if self.open_button_settings_callback then
@@ -3919,8 +3948,18 @@ function FloatingDictionary:addToMainMenu(menu_items)
 				{
 					text_func = function() return _("Check for updates") end,
 					keep_menu_open = true,
+					separator = true,
 					callback = function()
 						Updater.checkForUpdates(false)
+					end,
+				},
+				{
+					text_func = function() return _("About") end,
+					keep_menu_open = true,
+					callback = function()
+						-- Required here (not at module scope): this file is at
+						-- LuaJIT's 200-local ceiling, see the note at the top.
+						require("floatingdictionary_about").show()
 					end,
 				},
 			},
@@ -3976,8 +4015,16 @@ function FloatingDictionary:addToMainMenu(menu_items)
 			},
 			{
 				text_func = function() return _("Word Review") end,
+				separator = true,
 				sub_item_table_func = function()
 					return WordReview:genMenu(self)
+				end,
+			},
+			{
+				text_func = function() return _("About") end,
+				keep_menu_open = true,
+				callback = function()
+					require("floatingdictionary_about").show()
 				end,
 			},
 		},
@@ -5128,7 +5175,13 @@ end
 
 -- Swaps action_id with its neighbor in the given direction (-1 = up/earlier,
 -- 1 = down/later) and persists the new order. No-op at either end of the list.
-function FloatingDictionary:moveAction(action_id, direction)
+--
+-- only_ids (optional set of action ids): when given, the button hops over the
+-- nearest neighbor *that is in the set*, skipping entries the calling menu
+-- doesn't list (e.g. other-plugin buttons in "Buttons shown in preview"), so
+-- a tap always produces a visible change there. Without it, behaves exactly
+-- as before (plain swap with the immediate neighbor).
+function FloatingDictionary:moveAction(action_id, direction, only_ids)
 	local order = self:getActionOrderSetting()
 
 	local current_pos
@@ -5143,11 +5196,22 @@ function FloatingDictionary:moveAction(action_id, direction)
 	end
 
 	local target_pos = current_pos + direction
+	if only_ids then
+		while target_pos >= 1 and target_pos <= #order and not only_ids[order[target_pos]] do
+			target_pos = target_pos + direction
+		end
+	end
 	if target_pos < 1 or target_pos > #order then
 		return
 	end
 
-	order[current_pos], order[target_pos] = order[target_pos], order[current_pos]
+	if only_ids and math.abs(target_pos - current_pos) > 1 then
+		-- Hop over unlisted entries without disturbing their own order.
+		table.remove(order, current_pos)
+		table.insert(order, target_pos, action_id)
+	else
+		order[current_pos], order[target_pos] = order[target_pos], order[current_pos]
+	end
 	self:setActionOrderSetting(order)
 end
 
@@ -6327,19 +6391,24 @@ end
 function FloatingDictionary:genVisibleActionsMenu()
 	local orderable = {}
 	for _, action in ipairs(self:getOrderedActions()) do
-		-- "Buttons shown in preview" governs *text* buttons only (Highlight,
-		-- Wikipedia, Translate, Search, Save for review, ...). Anything with
-		-- a "kind" is an icon-type entry -- the nav arrows, the
-		-- external-plugins group marker, or an individual other-plugin
-		-- button -- and belongs to its own dedicated control instead (nav
-		-- arrows are not user-toggled here; other-plugin buttons live in
-		-- "Other plugins", see genOtherPluginsMenu).
-		--
-		-- This is a deliberate guarantee of issue #3: the "Buttons shown in
-		-- preview" list must never include button icons.
-		if not action.kind then
+		-- "Buttons shown in preview" governs the text buttons (Highlight,
+		-- Wikipedia, Translate, Search, Save for review, ...) and the
+		-- Previous / Next result buttons, so those two can be shown/hidden,
+		-- reordered, given custom text or a custom icon (e.g. the left/right
+		-- arrow SVGs) exactly like every other button. Their default look
+		-- (the letters "P" / "N") is unchanged until the user customizes
+		-- them, and their navigation behavior is untouched (it lives in
+		-- showResult, not here).
+		-- The external-plugins group marker and individual other-plugin
+		-- buttons are still excluded: they live in "Other plugins" (see
+		-- genOtherPluginsMenu).
+		if not action.kind or action.kind == "nav_prev" or action.kind == "nav_next" then
 			table.insert(orderable, action)
 		end
+	end
+	local orderable_ids = {}
+	for _, action in ipairs(orderable) do
+		orderable_ids[action.id] = true
 	end
 
 	if #orderable == 0 then
@@ -6386,7 +6455,7 @@ function FloatingDictionary:genVisibleActionsMenu()
 		end,
 		keep_menu_open = true,
 		callback = function(touchmenu_instance)
-			self:moveAction(self._action_order_selected, -1)
+			self:moveAction(self._action_order_selected, -1, orderable_ids)
 			refresh(touchmenu_instance)
 		end,
 	})
@@ -6397,7 +6466,7 @@ function FloatingDictionary:genVisibleActionsMenu()
 		end,
 		keep_menu_open = true,
 		callback = function(touchmenu_instance)
-			self:moveAction(self._action_order_selected, 1)
+			self:moveAction(self._action_order_selected, 1, orderable_ids)
 			refresh(touchmenu_instance)
 		end,
 	})
