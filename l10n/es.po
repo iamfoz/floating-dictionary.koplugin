@@ -262,6 +262,9 @@ msgstr "Intensidad con la que se dibuja este estilo, de 0.1 (muy claro) a 1 (só
 msgid "Installing…"
 msgstr "Instalando…"
 
+msgid "KOReader's own search (sdcv) still answers for: %1"
+msgstr "La búsqueda propia de KOReader (sdcv) sigue respondiendo por: %1"
+
 msgid "Kindle"
 msgstr "Kindle"
 
@@ -517,6 +520,9 @@ msgstr "Error — usando sdcv"
 msgid "Status: idle (loads on first lookup)"
 msgstr "Inactivo (carga al usarse)"
 
+msgid "Status: off — using sdcv"
+msgstr "Desactivado — usando sdcv"
+
 msgid "Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
 msgstr "Toque un botón y use \"Subir\" / \"Bajar\" para moverlo. Use la casilla para mostrarlo u ocultarlo."
 
@@ -524,7 +530,7 @@ msgid "Tap a dictionary to select it, then use \"Move up\" / \"Move down\" below
 msgstr "Toque un diccionario y use \"Subir\" / \"Bajar\" para ordenarlo. Los primeros de la lista aparecen antes."
 
 msgid "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
-msgstr "Toca un complemento para seleccionarlo y usa «Mover arriba» / «Mover abajo» para fijar su posición. Usa la casilla para mostrarlo u ocultarlo."
+msgstr "Toca un complemento para seleccionarlo y usa «Subir» / «Bajar» para fijar su posición. Usa la casilla para mostrarlo u ocultarlo."
 
 msgid "Text buttons"
 msgstr "Botones de texto"
@@ -649,7 +655,7 @@ msgstr "Palabras dominadas: %1"
 msgid "hidden"
 msgstr "oculto"
 
-msgid "none, using text"
+msgid "none"
 msgstr "ninguno"
 
 msgid "shown"

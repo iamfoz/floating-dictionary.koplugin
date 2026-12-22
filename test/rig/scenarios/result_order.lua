@@ -49,6 +49,19 @@ return function(t)
     t:plugin():moveDictionaryInOrder("Rig English", -1)
     t:plugin():moveDictionaryInOrder("Rig English", -1)
     t:eq(pages("river"), "Rig English, Rig Español, " .. PLAIN, "the order set in the plugin")
+
+    -- one of them is switched off for a while
+    koreader_setup({ "spanish", "plainlong", "english" }, { "spanish" })
+    local menu = t:open_menu("Floating Dictionary", "Dictionary", "Dictionary order")
+    t:tap_row(menu, "1. Rig English")
+    t:tap_row(menu, "Move down: Rig English")
+    local rows = table.concat(t:row_texts(menu), "\n")
+    t:check(rows:find("1. " .. PLAIN .. "\n2. Rig English", 1, true) and not rows:find("Español", 1, true),
+        "the list only has those that are on: " .. rows:gsub("\n", " | "))
+    t:close_windows()
+    koreader_setup({ "spanish", "plainlong", "english" })
+    t:eq(pages("river"), PLAIN .. ", Rig Español, Rig English", "the other one keeps its rank")
+    t:set("floatingdictionary_dictionary_order", { "Rig English", "Rig Español", PLAIN })
     dictionary.preferred_dictionaries = { PLAIN }
     dictionary:updateSdcvDictNamesOptions()
     t:eq(pages("river"), PLAIN .. ", Rig English, Rig Español", "the dictionary preferred for this book")

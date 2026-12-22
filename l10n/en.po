@@ -262,6 +262,9 @@ msgstr "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
 msgid "Installing…"
 msgstr "Installing…"
 
+msgid "KOReader's own search (sdcv) still answers for: %1"
+msgstr "KOReader's own search (sdcv) still answers for: %1"
+
 msgid "Kindle"
 msgstr "Kindle"
 
@@ -517,6 +520,9 @@ msgstr "Status: error — using sdcv (see log)"
 msgid "Status: idle (loads on first lookup)"
 msgstr "Status: idle (loads on first lookup)"
 
+msgid "Status: off — using sdcv"
+msgstr "Status: off — using sdcv"
+
 msgid "Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
 msgstr "Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
 
@@ -649,8 +655,8 @@ msgstr "Words mastered: %1"
 msgid "hidden"
 msgstr "hidden"
 
-msgid "none, using text"
-msgstr "none, using text"
+msgid "none"
+msgstr "none"
 
 msgid "shown"
 msgstr "shown"

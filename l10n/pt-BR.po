@@ -68,13 +68,13 @@ msgid "Build index caches now"
 msgstr "Gerar índices agora"
 
 msgid "Button icon: %1 (currently: %2)"
-msgstr "Ícone do botão: %1 (atual: %2)"
+msgstr "Ícone: %1 (atual: %2)"
 
 msgid "Button text: %1"
 msgstr "Texto do botão: %1"
 
 msgid "Button text: %1 (currently \"%2\")"
-msgstr "Texto do botão: %1 (atual: \"%2\")"
+msgstr "Texto: %1 (atual: \"%2\")"
 
 msgid "Buttons from other plugins"
 msgstr "Botões de outros plugins"
@@ -261,6 +261,9 @@ msgstr "Intensidade com que este estilo é desenhado, de 0.1 (muito claro) a 1 (
 
 msgid "Installing…"
 msgstr "Instalando…"
+
+msgid "KOReader's own search (sdcv) still answers for: %1"
+msgstr "A busca do próprio KOReader (sdcv) continua respondendo por: %1"
 
 msgid "Kindle"
 msgstr "Kindle"
@@ -517,6 +520,9 @@ msgstr "Status: erro — usando sdcv (veja o log)"
 msgid "Status: idle (loads on first lookup)"
 msgstr "Status: inativo (carrega na primeira consulta)"
 
+msgid "Status: off — using sdcv"
+msgstr "Status: desativado — usando sdcv"
+
 msgid "Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
 msgstr "Toque em um botão para selecioná-lo e use \"Subir\" / \"Descer\" para definir sua posição. Use a caixa de seleção para mostrar/ocultar."
 
@@ -524,7 +530,7 @@ msgid "Tap a dictionary to select it, then use \"Move up\" / \"Move down\" below
 msgstr "Toque em um dicionário para selecioná-lo e use \"Subir\" / \"Descer\" abaixo para definir sua prioridade. Os dicionários mais acima nesta lista aparecem primeiro ao consultar uma palavra."
 
 msgid "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
-msgstr "Toque em um plugin para selecioná-lo e use \"Mover para cima\" / \"Mover para baixo\" para definir a posição dele. Use a caixa de seleção para mostrá-lo ou ocultá-lo."
+msgstr "Toque em um plugin para selecioná-lo e use \"Subir\" / \"Descer\" para definir a posição dele. Use a caixa de seleção para mostrá-lo ou ocultá-lo."
 
 msgid "Text buttons"
 msgstr "Botões de texto"
@@ -649,8 +655,8 @@ msgstr "Palavras dominadas: %1"
 msgid "hidden"
 msgstr "oculto"
 
-msgid "none, using text"
-msgstr "nenhum, usar texto"
+msgid "none"
+msgstr "nenhum"
 
 msgid "shown"
 msgstr "visível"

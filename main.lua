@@ -7,6 +7,7 @@ local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local Size = require("ui/size")
 local SpinWidget = require("ui/widget/spinwidget")
+local TextWidget = require("ui/widget/textwidget")
 local Event = require("ui/event")
 local util = require("util")
 local T = require("ffi/util").template
@@ -72,226 +73,35 @@ local fastdict_shared = {
 	no_look_alikes = false, -- during a look-up that has no use for words that are only spelt like the one asked for
 }
 
--- =============================================================================
--- Embedded page-turn "wipe" animation (adapted from the standalone
--- `2-Page-turn-animation.lua` patch), self-contained so this plugin does not
--- depend on that patch being installed separately.
---
--- Only the minimum needed is monkey-patched onto Screen/UIManager, and only
--- once (idempotent guard below), so re-loading this plugin is safe. The
--- actual animation is only ever triggered when *this* plugin explicitly
--- arms it (via FloatingDictAnim.animateShow/animateClose helpers below),
--- so it never fires for unrelated page turns or other UI.
--- =============================================================================
+-- KOReader's page-turn animation, for the card. Some Kindles draw it, and a user
+-- patch can teach it to other devices.
 local FloatingDictAnim = {}
 
-if not UIManager._floatingdictionary_repaint_patched then
-	UIManager._floatingdictionary_repaint_patched = true
-
-	local dbg = require("dbg")
-
-	-- Framebuffer snapshot + explicit swipe-state setters, same as the patch.
-	if not Screen.beforePaint then
-		Screen.beforePaint = function(self)
-			if not self.painting then
-				self.painting = true
-				if self.swipe_animations then
-					if self.saved_bb then self.saved_bb:free() end
-					self.saved_bb = self.bb:copy()
-				end
-			end
-		end
-	end
-
-	if not Screen.afterPaint then
-		Screen.afterPaint = function(self)
-			self.painting = false
-		end
-	end
-
-	if not Screen.setSwipeAnimations then
-		Screen.setSwipeAnimations = function(self, enabled)
-			self.swipe_animations = enabled
-		end
-	end
-
-	if not Screen.setSwipeDirection then
-		Screen.setSwipeDirection = function(self, direction)
-			self.swipe_forward = direction
-		end
-	end
-
-	local orig_repaint = UIManager._repaint
-	local refresh_methods = userpatch.getUpValue(orig_repaint, "refresh_methods")
-	local update_dither = userpatch.getUpValue(orig_repaint, "update_dither")
-
-	local FLOATINGDICT_ANIM_STEPS = 10
-
-	-- Only override _repaint when both upvalues it relies on were found in
-	-- this KOReader build; otherwise skip the animation patch rather than
-	-- break every screen refresh.
-	if not (refresh_methods and update_dither) then
-		logger.warn("FloatingDictionary: UIManager._repaint upvalues not found, swipe animation patch skipped")
-	else
-	UIManager._repaint = function(self)
-		local dirty = false
-		local dithered = false
-
-		local start_idx = 1
-		for i = #self._window_stack, 1, -1 do
-			if self._window_stack[i].widget.covers_fullscreen then
-				start_idx = i
-				break
-			end
-		end
-
-		for i = start_idx, #self._window_stack do
-			local window = self._window_stack[i]
-			local widget = window.widget
-			if dirty or self._dirty[widget] then
-				Screen:beforePaint()
-				widget:paintTo(Screen.bb, window.x, window.y, self._dirty[widget])
-				self._dirty[widget] = nil
-				dirty = true
-				if widget.dithered then
-					dithered = true
-				end
-			end
-		end
-
-		for _, refreshfunc in ipairs(self._refresh_func_stack) do
-			local refreshtype, region, dither = refreshfunc()
-			dither = update_dither(dither, dithered)
-			if refreshtype then
-				self:_refresh(refreshtype, region, dither)
-			end
-		end
-		self._refresh_func_stack = {}
-
-		if dirty and not self._refresh_stack[1] then
-			logger.dbg("no refresh got enqueued. Will do a partial full screen refresh, which might be inefficient")
-			self:_refresh("partial")
-		end
-
-		-- === software swipe animation (armed only by FloatingDictAnim) ===
-		local software_animate = false
-		if Screen.swipe_animations then
-			local is_mtk = Screen.device and Screen.device.isMTK and Screen.device:isMTK()
-			if not is_mtk then
-				software_animate = true
-			end
-		end
-
-		if software_animate then
-			Screen.swipe_animations = false
-			local saved_bb = Screen.saved_bb
-			Screen.saved_bb = nil
-			if saved_bb then
-				local new_bb = Screen.bb:copy()
-				local steps = FLOATINGDICT_ANIM_STEPS
-				local screen_w = Screen.bb:getWidth()
-				local screen_h = Screen.bb:getHeight()
-				local swipe_forward = Screen.swipe_forward
-				local prev_dx = 0
-
-				for i = 1, steps do
-					local progress = i / steps
-					local dx = math.floor(screen_w * progress)
-					local strip_w = dx - prev_dx
-
-					if swipe_forward then
-						Screen.bb:blitFrom(saved_bb, 0, 0, 0, 0, screen_w - dx, screen_h)
-						Screen.bb:blitFrom(new_bb, screen_w - dx, 0, screen_w - dx, 0, dx, screen_h)
-
-						if i < steps then
-							if strip_w > 0 then
-								Screen:refreshUI(screen_w - dx, 0, strip_w, screen_h)
-								self:yieldToEPDC(40000)
-							end
-						else
-							Screen:refreshUI(0, 0, screen_w, screen_h)
-						end
-					else
-						Screen.bb:blitFrom(new_bb, 0, 0, 0, 0, dx, screen_h)
-						Screen.bb:blitFrom(saved_bb, dx, 0, dx, 0, screen_w - dx, screen_h)
-
-						if i < steps then
-							if strip_w > 0 then
-								Screen:refreshUI(prev_dx, 0, strip_w, screen_h)
-								self:yieldToEPDC(40000)
-							end
-						else
-							Screen:refreshUI(0, 0, screen_w, screen_h)
-						end
-					end
-
-					prev_dx = dx
-				end
-
-				local kept_refreshes = {}
-				for _, refresh in ipairs(self._refresh_stack) do
-					if refresh.mode == "full" then
-						table.insert(kept_refreshes, refresh)
-					end
-				end
-				self._refresh_stack = kept_refreshes
-
-				new_bb:free()
-				saved_bb:free()
-			end
-		end
-		-- === end software swipe animation ===
-
-		for _, refresh in ipairs(self._refresh_stack) do
-			refresh.dither = update_dither(refresh.dither, dithered)
-			if not Screen.hw_dithering then
-				refresh.dither = nil
-			end
-			dbg:v("triggering refresh", refresh)
-			refresh_methods[refresh.mode](Screen,
-				refresh.region.x, refresh.region.y,
-				refresh.region.w, refresh.region.h,
-				refresh.dither)
-		end
-
-		if dirty then
-			Screen:afterPaint()
-		end
-
-		self._refresh_stack = {}
-		self.refresh_counted = false
-	end
-	end
+function FloatingDictAnim.isPossible()
+	return Device.canDoSwipeAnimation ~= nil and Device:canDoSwipeAnimation()
 end
 
--- Whether the user has animations enabled. Defaults to on (matches the
--- plugin's previous, always-on behaviour) so upgrading users see no change
--- until they explicitly opt out via the menu option.
+-- On, unless the reader has switched it off.
 function FloatingDictAnim.isEnabled()
-	return G_reader_settings:nilOrTrue(SETTING_ANIMATIONS_ENABLED)
+	return FloatingDictAnim.isPossible() and G_reader_settings:nilOrTrue(SETTING_ANIMATIONS_ENABLED)
 end
 
--- Arms the wipe animation (direction = true for left-to-right, false for
--- right-to-left) and shows the widget. Falls back to a plain UIManager:show
--- if the device can't do the software animation, or if animations have been
--- disabled by the user in the plugin settings.
-function FloatingDictAnim.animateShow(widget, forward)
-	if FloatingDictAnim.isEnabled()
-		and Device.canDoSwipeAnimation and Device:canDoSwipeAnimation() and Screen.setSwipeAnimations then
+-- The next refresh of the screen is animated: from left to right (forward) or
+-- from right to left.
+local function animateNextRefresh(forward)
+	if FloatingDictAnim.isEnabled() then
 		Screen:setSwipeDirection(forward)
 		Screen:setSwipeAnimations(true)
 	end
+end
+
+function FloatingDictAnim.animateShow(widget, forward)
+	animateNextRefresh(forward)
 	UIManager:show(widget)
 end
 
--- Arms the wipe animation and closes the widget. No-ops the animation (but
--- still closes the widget, instantly) when animations are disabled.
 function FloatingDictAnim.animateClose(widget, forward)
-	if FloatingDictAnim.isEnabled()
-		and Device.canDoSwipeAnimation and Device:canDoSwipeAnimation() and Screen.setSwipeAnimations then
-		Screen:setSwipeDirection(forward)
-		Screen:setSwipeAnimations(true)
-	end
+	animateNextRefresh(forward)
 	UIManager:close(widget)
 end
 
@@ -467,14 +277,14 @@ local ACTION_EXTERNAL = "external_plugins"
 -- perspective there is only one save action, and it always ends up in both
 -- places at once instead of forcing a choice between them.
 local ACTIONS = {
-	{ id = ACTION_NAV_PREV, label = _("Previous result"), short_label = _("Prev"), kind = "nav_prev" },
-	{ id = ACTION_HIGHLIGHT, label = _("Highlight"), short_label = _("Highlight") },
-	{ id = ACTION_SEARCH_BOOK, label = _("Fulltext search"), short_label = _("Search") },
-	{ id = ACTION_WIKIPEDIA, label = _("Wikipedia"), short_label = _("Wiki") },
-	{ id = ACTION_VOCABULARY, label = _("Save for review"), short_label = _("Save") },
-	{ id = ACTION_TRANSLATE, label = _("Translate"), short_label = _("Translate") },
-	{ id = ACTION_EXTERNAL, label = _("Buttons from other plugins"), short_label = "+", kind = "external" },
-	{ id = ACTION_NAV_NEXT, label = _("Next result"), short_label = _("Next"), kind = "nav_next" },
+	{ id = ACTION_NAV_PREV, kind = "nav_prev" },
+	{ id = ACTION_HIGHLIGHT },
+	{ id = ACTION_SEARCH_BOOK },
+	{ id = ACTION_WIKIPEDIA },
+	{ id = ACTION_VOCABULARY },
+	{ id = ACTION_TRANSLATE },
+	{ id = ACTION_EXTERNAL, kind = "external" },
+	{ id = ACTION_NAV_NEXT, kind = "nav_next" },
 }
 
 local ACTION_BY_ID = {}
@@ -507,13 +317,34 @@ local SMALL_MENU_ACTION_ADD_NOTE = "sm_add_note"
 -- come from ACTIONS via getSmallMenuCandidateActions instead, see the
 -- comment above this registry.
 local SMALL_MENU_ACTIONS = {
-	{ id = SMALL_MENU_ACTION_ADD_NOTE, label = _("Add Note"), short_label = _("Note") },
+	{ id = SMALL_MENU_ACTION_ADD_NOTE },
 }
 
 local SMALL_MENU_ACTION_BY_ID = {}
 for _, action in ipairs(SMALL_MENU_ACTIONS) do
 	SMALL_MENU_ACTION_BY_ID[action.id] = action
 end
+
+-- Gives the actions their names, as the settings have them (label) and as they
+-- stand on the buttons (short_label). Also called when the language has changed.
+local function nameActions()
+	local names = {
+		[ACTION_NAV_PREV] = { _("Previous result"), _("Prev") },
+		[ACTION_HIGHLIGHT] = { _("Highlight"), _("Highlight") },
+		[ACTION_SEARCH_BOOK] = { _("Fulltext search"), _("Search") },
+		[ACTION_WIKIPEDIA] = { _("Wikipedia"), _("Wiki") },
+		[ACTION_VOCABULARY] = { _("Save for review"), _("Save") },
+		[ACTION_TRANSLATE] = { _("Translate"), _("Translate") },
+		[ACTION_EXTERNAL] = { _("Buttons from other plugins"), "+" },
+		[ACTION_NAV_NEXT] = { _("Next result"), _("Next") },
+		[SMALL_MENU_ACTION_ADD_NOTE] = { _("Add Note"), _("Note") },
+	}
+	for id, name in pairs(names) do
+		local action = ACTION_BY_ID[id] or SMALL_MENU_ACTION_BY_ID[id]
+		action.label, action.short_label = name[1], name[2]
+	end
+end
+nameActions()
 
 -- The small menu can show at most 5 buttons at once; if the user enables
 -- more than that in settings, they must also choose which 5 (and in what
@@ -935,7 +766,7 @@ end
 -- Popup style now governs Kindle layout (Dictionary-first tab row) and
 -- visibility continues to be driven solely by "Buttons shown in preview".
 function FloatingDictionary:genAppearanceMenu()
-	return {
+	local items = {
 		{
 			text_func = function()
 				for _idx, lang in ipairs(L10n.AVAILABLE_LANGUAGES) do
@@ -964,7 +795,7 @@ function FloatingDictionary:genAppearanceMenu()
 		},
 		{
 			text_func = function()
-				for _idx, style in ipairs(Card.STYLES) do
+				for _idx, style in ipairs(Card.getStyles()) do
 					if style.id == self:getPopupStyle() then
 						return T(_("Popup style: %1"), style.text)
 					end
@@ -1051,7 +882,9 @@ function FloatingDictionary:genAppearanceMenu()
 				return HighlightStyles.genMenu(self.ui)
 			end,
 		},
-		{
+	}
+	if FloatingDictAnim.isPossible() then
+		table.insert(items, {
 			text = _("Enable card transition animations"),
 			checked_func = function()
 				return self:areAnimationsEnabled()
@@ -1059,8 +892,9 @@ function FloatingDictionary:genAppearanceMenu()
 			callback = function()
 				self:setAnimationsEnabled(not self:areAnimationsEnabled())
 			end,
-		},
-	}
+		})
+	end
+	return items
 end
 
 -- Dictionary: the lookup engine itself -- which installed dictionaries are
@@ -1293,6 +1127,7 @@ function FloatingDictionary:genLanguageMenu()
 			end,
 			callback = function(touchmenu_instance)
 				L10n.setLanguage(lang.code)
+				nameActions()
 				HighlightStyles.refreshNames()
 				if touchmenu_instance then
 					touchmenu_instance:closeMenu()
@@ -1311,7 +1146,7 @@ end
 
 function FloatingDictionary:getPopupStyle()
 	local saved = G_reader_settings:readSetting("floatingdictionary_popup_style")
-	for _idx, style in ipairs(Card.STYLES) do
+	for _idx, style in ipairs(Card.getStyles()) do
 		if style.id == saved then
 			return saved
 		end
@@ -1321,7 +1156,7 @@ end
 
 function FloatingDictionary:setPopupStyle(style_id)
 	local valid = false
-	for _idx, style in ipairs(Card.STYLES) do
+	for _idx, style in ipairs(Card.getStyles()) do
 		if style.id == style_id then
 			valid = true
 			break
@@ -1336,7 +1171,7 @@ end
 -- The styles of the card. A new choice shows on the next card.
 function FloatingDictionary:genPopupStyleMenu()
 	local items = {}
-	for _idx, style in ipairs(Card.STYLES) do
+	for _idx, style in ipairs(Card.getStyles()) do
 		table.insert(items, {
 			text = style.text,
 			radio = true,
@@ -1532,6 +1367,7 @@ function FloatingDictionary:showPopupFontSizeDialog(touchmenu_instance)
 		value_index = current_index,
 		value_step = 1,
 		value_hold_step = 2,
+		cancel_text = _("Close"),
 		ok_text = _("Set"),
 		callback = function(spin)
 			self:setPopupFontSize(spin.value)
@@ -1561,6 +1397,7 @@ function FloatingDictionary:showPopupBorderThicknessDialog(touchmenu_instance)
 		value_max = POPUP_BORDER_THICKNESS_MAX,
 		value_step = 1,
 		value_hold_step = 2,
+		cancel_text = _("Close"),
 		ok_text = _("Set"),
 		callback = function(spin)
 			self:setPopupBorderThickness(spin.value)
@@ -1581,6 +1418,7 @@ function FloatingDictionary:showPopupBorderDarknessDialog(touchmenu_instance)
 		value_step = POPUP_BORDER_DARKNESS_STEP,
 		value_hold_step = POPUP_BORDER_DARKNESS_STEP * 2,
 		precision = "%.1f",
+		cancel_text = _("Close"),
 		ok_text = _("Set"),
 		callback = function(spin)
 			self:setPopupBorderDarkness(spin.value)
@@ -1735,9 +1573,9 @@ function FloatingDictionary:getActionOrderSetting()
 	-- ordered together with the built-in ones. ACTION_EXTERNAL is only a
 	-- position anchor now: where it sat (default: just before "Next result",
 	-- or wherever an older saved order had it) is where newly discovered
-	-- external buttons are inserted the first time.
+	-- external buttons are inserted the first time. A saved one that is not
+	-- there keeps its place: its plugin may be switched off for a while.
 	self:getExternalActions()
-	local ext_by_id = self._ext_actions_by_id or {}
 
 	local seen = {}
 	local order = {}
@@ -1745,7 +1583,7 @@ function FloatingDictionary:getActionOrderSetting()
 	for _, action_id in ipairs(saved) do
 		if action_id == ACTION_EXTERNAL then
 			ext_insert_pos = ext_insert_pos or (#order + 1)
-		elseif (ACTION_BY_ID[action_id] or ext_by_id[action_id]) and not seen[action_id] then
+		elseif (ACTION_BY_ID[action_id] or tostring(action_id):sub(1, 4) == "ext:") and not seen[action_id] then
 			seen[action_id] = true
 			table.insert(order, action_id)
 		end
@@ -1940,6 +1778,12 @@ function FloatingDictionary:moveSmallMenuButton(action_id, direction)
 	self:setSmallMenuButtonIds(order)
 end
 
+-- An explanation above a list. It is longer than a row of KOReader's menu, so a
+-- long-press shows all of it.
+function FloatingDictionary.newHint(text)
+	return { text = text, help_text = text, enabled = false, separator = true }
+end
+
 -- Settings submenu for the small selection menu: a checkbox row per
 -- candidate action (toggle show/hide, capped at SMALL_MENU_MAX_BUTTONS) plus,
 -- for every currently-enabled one, a small "Move up / Move down / Remove"
@@ -1969,11 +1813,8 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 		end,
 	}
 
-	table.insert(items, {
-		text = T(_("Choose up to %1 buttons for the small selection menu, and set their order."), SMALL_MENU_MAX_BUTTONS),
-		enabled = false,
-		separator = true,
-	})
+	table.insert(items, FloatingDictionary.newHint(
+		T(_("Choose up to %1 buttons for the small selection menu, and set their order."), SMALL_MENU_MAX_BUTTONS)))
 
 	-- Built every time the menu is shown, so newly installed plugin buttons
 	-- or changed visibility are picked up without a restart.
@@ -2162,10 +2003,7 @@ function FloatingDictionary:genOtherPluginsMenu()
 	end
 
 	if #orderable == 0 then
-		table.insert(items, {
-			text = _("No other dictionary plugins detected."),
-			enabled = false,
-		})
+		table.insert(items, FloatingDictionary.newHint(_("No other dictionary plugins detected.")))
 		return items
 	end
 
@@ -2189,11 +2027,8 @@ function FloatingDictionary:genOtherPluginsMenu()
 		touchmenu_instance:updateItems()
 	end
 
-	table.insert(items, {
-		text = _("Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."),
-		enabled = false,
-		separator = true,
-	})
+	table.insert(items, FloatingDictionary.newHint(
+		_("Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it.")))
 
 	table.insert(items, {
 		text_func = function()
@@ -2246,7 +2081,7 @@ function FloatingDictionary:genOtherPluginsMenu()
 		text_func = function()
 			local action = self:getActionById(self._other_plugin_selected)
 			local icon_path = self:getActionCustomIcon(self._other_plugin_selected)
-			local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
+			local current = icon_path and icon_path:match("([^/]+)$") or _("none")
 			return T(_("Button icon: %1 (currently: %2)"),
 				action and action.label or self._other_plugin_selected, current)
 		end,
@@ -2471,8 +2306,33 @@ function FloatingDictionary:getDictionaryOrderSetting()
 	return order
 end
 
+-- Dictionaries that are switched off at the moment are not in `order`. They keep
+-- their rank.
 function FloatingDictionary:setDictionaryOrderSetting(order)
+	local saved = G_reader_settings:readSetting(SETTING_DICTIONARY_ORDER)
+	order = FloatingDictionary.mergeOrder(type(saved) == "table" and saved or {}, order)
 	G_reader_settings:saveSetting(SETTING_DICTIONARY_ORDER, order)
+end
+
+-- The new order of a list of which only a part was shown: the others keep their
+-- places. all: the list in its old order; shown: the part in its new order. What
+-- is not in the old list comes last.
+function FloatingDictionary.mergeOrder(all, shown)
+	local is_shown, merged, count = {}, {}, 0
+	for _, id in ipairs(shown) do
+		is_shown[id] = true
+	end
+	for _, id in ipairs(all) do
+		if is_shown[id] then
+			count = count + 1
+			id = shown[count]
+		end
+		table.insert(merged, id)
+	end
+	for i = count + 1, #shown do
+		table.insert(merged, shown[i])
+	end
+	return merged
 end
 
 -- Swaps dict_name with its neighbor in the given direction (-1 = up/earlier,
@@ -2559,11 +2419,8 @@ function FloatingDictionary:genDictionaryOrderMenu()
 
 	local items = {}
 
-	table.insert(items, {
-		text = _("Tap a dictionary to select it, then use \"Move up\" / \"Move down\" below to set its priority. Dictionaries higher on this list appear first when you look up a word."),
-		enabled = false,
-		separator = true,
-	})
+	table.insert(items, FloatingDictionary.newHint(
+		_("Tap a dictionary to select it, then use \"Move up\" / \"Move down\" below to set its priority. Dictionaries higher on this list appear first when you look up a word.")))
 
 	table.insert(items, {
 		text_func = function()
@@ -3034,11 +2891,8 @@ function FloatingDictionary:genVisibleActionsMenu()
 
 	local items = {}
 
-	table.insert(items, {
-		text = _("Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."),
-		enabled = false,
-		separator = true,
-	})
+	table.insert(items, FloatingDictionary.newHint(
+		_("Tap a button to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it.")))
 
 	table.insert(items, {
 		text_func = function()
@@ -3091,7 +2945,7 @@ function FloatingDictionary:genVisibleActionsMenu()
 		text_func = function()
 			local action = self:getActionById(self._action_order_selected)
 			local icon_path = self:getActionCustomIcon(self._action_order_selected)
-			local current = icon_path and icon_path:match("([^/]+)$") or _("none, using text")
+			local current = icon_path and icon_path:match("([^/]+)$") or _("none")
 			return T(_("Button icon: %1 (currently: %2)"),
 				action and action.label or self._action_order_selected, current)
 		end,
@@ -4293,8 +4147,13 @@ function FloatingDictionary:restoreSelection(dict_self)
 	return highlight
 end
 
+-- KOReader's window for short messages has a single line, and cuts off what does not fit.
 function FloatingDictionary:notify(message)
-	UIManager:show(Notification:new({ text = message }))
+	local line = TextWidget:new({ text = message, face = Notification.face })
+	local room = Screen:getWidth() - 2 * (Notification.margin + Notification.padding)
+	local fits = line:getSize().w <= room
+	line:free()
+	UIManager:show(fits and Notification:new({ text = message }) or InfoMessage:new({ text = message, timeout = 4 }))
 	return true
 end
 
@@ -5644,6 +5503,16 @@ function FloatingDictionary:patchFastDict()
 	fastdict_shared.orig_rawSdcv = ReaderDictionary.rawSdcv
 	local plugin = self
 
+	-- Once a dictionary was downloaded, KOReader calls this a second time, to read
+	-- the list of the dictionaries anew.
+	local init = ReaderDictionary.init
+	ReaderDictionary.init = function(rd, ...)
+		if rd.data_dir and fastdict_shared.engine then
+			fastdict_shared.engine:reset()
+		end
+		return init(rd, ...)
+	end
+
 	ReaderDictionary.rawSdcv = function(rd, words, dict_names, fuzzy_search, lookup_progress_msg)
 		local function sdcv(...)
 			return fastdict_shared.orig_rawSdcv(rd, ...)
@@ -5712,27 +5581,25 @@ function FloatingDictionary:buildFastDictCaches(rebuild)
 		local t0 = os.clock()
 		-- pcall so an unexpected error can never leave the "building…"
 		-- message stuck on screen.
-		local ok_call, ok, err = pcall(function()
+		local ok, unread = pcall(function()
 			local engine = self:getFastDictEngine(rd)
 			if rebuild then
 				return engine:rebuild_all()
 			end
 			return engine:build_all()
 		end)
-		if not ok_call then
-			ok, err = nil, ok
-		end
 		UIManager:close(info)
+		local text
 		if ok then
-			UIManager:show(InfoMessage:new({
-				text = T(_("FastDict: caches ready (%1 s)."),
-					string.format("%.1f", os.clock() - t0)),
-			}))
+			text = T(_("FastDict: caches ready (%1 s)."), string.format("%.1f", os.clock() - t0))
+			if #unread > 0 then
+				text = text .. "\n\n" .. T(_("KOReader's own search (sdcv) still answers for: %1"), table.concat(unread, ", "))
+			end
 		else
-			UIManager:show(InfoMessage:new({
-				text = T(_("FastDict: cache build failed: %1"), tostring(err)),
-			}))
+			logger.warn("FastDict: building the caches failed:", unread)
+			text = T(_("FastDict: cache build failed: %1"), tostring(unread))
 		end
+		UIManager:show(InfoMessage:new({ text = text }))
 	end)
 end
 
@@ -5767,6 +5634,9 @@ function FloatingDictionary:genFastDictMenu()
 		},
 		{
 			text_func = function()
+				if not self:isFastDictEnabled() then
+					return _("Status: off — using sdcv")
+				end
 				if fastdict_shared.session_disabled then
 					return _("Status: error — using sdcv (see log)")
 				end

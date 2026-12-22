@@ -155,7 +155,7 @@ Controls the appearance of highlights created through the plugin.
 
 #### Card Transition Animations
 
-Enables or disables popup transition animations.
+Enables or disables popup transition animations. Only on devices that can show them.
 
 ---
 

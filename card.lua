@@ -52,13 +52,6 @@ local POPUP_STYLE_KOBO = "kobo"
 local POPUP_STYLE_KINDLE = "kindle"
 local POPUP_STYLE_DEFAULT = POPUP_STYLE_CLASSIC
 
--- Order here is also the order styles are listed in the settings menu.
-local POPUP_STYLES = {
-	{ id = POPUP_STYLE_CLASSIC, text = _("Classic") },
-	{ id = POPUP_STYLE_KOBO, text = _("Kobo") },
-	{ id = POPUP_STYLE_KINDLE, text = _("Kindle") },
-}
-
 -- Per-style native-widget layout constants. "classic" reproduces the
 -- previous fixed module-level constants exactly (same numbers, just moved
 -- into this table), so existing users see zero visual change unless they
@@ -1906,7 +1899,14 @@ function SmallMenu:onTapClose(_arg, ges)
 end
 
 Card.SmallMenu = SmallMenu
-Card.STYLES = POPUP_STYLES -- in the order of the settings menu
+-- The styles with their names, in the order of the settings menu.
+function Card.getStyles()
+	return {
+		{ id = POPUP_STYLE_CLASSIC, text = _("Classic") },
+		{ id = POPUP_STYLE_KOBO, text = _("Kobo") },
+		{ id = POPUP_STYLE_KINDLE, text = _("Kindle") },
+	}
+end
 Card.STYLE_DEFAULT = POPUP_STYLE_DEFAULT
 Card.STYLE_KOBO = POPUP_STYLE_KOBO
 Card.STYLE_KINDLE = POPUP_STYLE_KINDLE

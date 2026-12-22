@@ -176,7 +176,7 @@ function M.parse_ifo(path)
     local info = {}
     for line in content:gmatch("[^\r\n]+") do
         local k, v = line:match("^([%w_]+)=(.*)$")
-        if k then info[k] = v end
+        if k then info[k] = info[k] or v end -- like sdcv, which keeps the first of two
     end
     return info
 end

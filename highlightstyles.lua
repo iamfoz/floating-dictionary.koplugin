@@ -741,6 +741,7 @@ local function showDarknessDialog(ui, style, name, touchmenu_instance)
 		default_value = style.darkness,
 		precision = "%.1f",
 		ok_text = _("Set"),
+		cancel_text = _("Close"),
 		callback = function(spin)
 			setDarkness(style, spin.value)
 			touchmenu_instance:updateItems()
@@ -760,6 +761,7 @@ local function showThicknessDialog(ui, style, name, touchmenu_instance)
 		value_hold_step = 4,
 		default_value = style.thickness,
 		ok_text = _("Set"),
+		cancel_text = _("Close"),
 		callback = function(spin)
 			setThickness(style, spin.value)
 			touchmenu_instance:updateItems()

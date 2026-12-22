@@ -35,9 +35,10 @@ end
 
 local function find_ifos(dir, out)
     if ok_lfs then
-        local mode = lfs.attributes(dir, "mode")
-        if mode ~= "directory" then return end
-        for name in lfs.dir(dir) do
+        if lfs.attributes(dir, "mode") ~= "directory" then return end
+        local ok, iterate, handle = pcall(lfs.dir, dir)
+        if not ok then return end -- a folder that may not be read
+        for name in iterate, handle do
             -- KOReader's sdcv leaves out hidden files and the pictures and
             -- sounds of a dictionary, too.
             if name ~= "res" and not name:match("^%.") then
@@ -63,10 +64,22 @@ local function find_ifos(dir, out)
     end
 end
 
-function Engine:load()
+-- sdcv does not load a dictionary without a name, and neither do we. The name can also go while KOReader runs, when the
+-- files of a dictionary are replaced.
+local function has_name(d)
+    return d.bookname ~= nil and d.bookname ~= ""
+end
+
+--- Forgets the dictionaries. The next look-up reads the folders anew.
+function Engine:reset()
     for _, d in ipairs(self.dicts or {}) do
         d:close()
     end
+    self.dicts = nil
+end
+
+function Engine:load()
+    self:reset()
     self.dicts = {}
     self.by_name = {} -- lists: two dictionaries can have the same name
     self.unknown_names = {}
@@ -78,8 +91,7 @@ function Engine:load()
         table.sort(ifos)
         for _, ifo in ipairs(ifos) do
             local d = stardict.open(ifo, self.cache_dir)
-            -- sdcv does not load a dictionary without a name either.
-            if d and d.bookname and d.bookname ~= "" then
+            if d and has_name(d) then
                 self.dicts[#self.dicts + 1] = d
                 self.by_name[d.bookname] = self.by_name[d.bookname] or {}
                 table.insert(self.by_name[d.bookname], d)
@@ -161,7 +173,7 @@ function Engine:lookup_words(words, dict_names, similar)
 
     local unread, seen = {}, {}
     for _, d in ipairs(order) do
-        if not d.supported and not seen[d.bookname] then
+        if not d.supported and has_name(d) and not seen[d.bookname] then
             seen[d.bookname] = true
             unread[#unread + 1] = d.bookname
         end
@@ -184,24 +196,27 @@ function Engine:_lookup(d, word, similar_forms)
     return entries
 end
 
---- Build (or load) sidecar caches for every supported dictionary.
+--- Build (or load) sidecar caches for every supported dictionary. One for
+-- which that is not possible is left to sdcv from then on.
+-- @return array with the names of the dictionaries that only sdcv can read
 function Engine:build_all()
     if not self.dicts then
         self:load()
     end
-    local first_err
+    local unread = {}
     for _, d in ipairs(self.dicts) do
         if d.supported then
-            local ok, err = d:ensure_index()
-            if not ok then
-                first_err = first_err or err
+            local ok, done, err = pcall(d.ensure_index, d)
+            if not (ok and done) then
+                d.supported, d.unsupported_reason = false, "no index: " .. tostring(ok and err or done)
+                d:close()
             end
         end
+        if not d.supported and has_name(d) then
+            unread[#unread + 1] = d.bookname
+        end
     end
-    if first_err then
-        return nil, first_err
-    end
-    return true
+    return unread
 end
 
 --- Delete sidecar caches and rebuild from scratch, re-scanning dictionaries

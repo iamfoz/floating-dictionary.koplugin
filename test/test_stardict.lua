@@ -28,6 +28,16 @@ T.add("stardict: parse_ifo handles long description before other fields", functi
     os.remove(path)
 end)
 
+T.add("stardict: of two lines with the same key, parse_ifo keeps the first", function()
+    -- as sdcv does, whose answers KOReader finds by the name of the dictionary
+    local path = os.tmpname()
+    local f = assert(io.open(path, "wb"))
+    f:write("StarDict's dict ifo file\nversion=2.4.2\nbookname=First\nbookname=Second\nwordcount=1\n")
+    f:close()
+    T.eq(assert(stardict.parse_ifo(path)).bookname, "First")
+    os.remove(path)
+end)
+
 T.add("stardict: cmp is stardict_strcmp", function()
     T.eq(stardict.cmp("a", "a"), 0)
     T.eq(stardict.cmp("a", "b"), -1)

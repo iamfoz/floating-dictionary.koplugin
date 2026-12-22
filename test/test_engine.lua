@@ -198,7 +198,7 @@ end)
 
 T.add("engine: build_all and status", function()
     local e = new_engine()
-    assert(e:build_all())
+    T.eq(#e:build_all(), 0)
     local st = e:status()
     T.eq(#st, 2)
     for _, s in ipairs(st) do
@@ -220,6 +220,35 @@ T.add("engine: rebuild_all gives a dictionary that failed another chance", funct
     local f = io.open(cache_file, "rb")
     assert(f, "sidecar cache rebuilt")
     f:close()
+end)
+
+T.add("engine: build_all goes on after a dictionary that cannot be indexed", function()
+    with_dir(function(dir, e)
+        write_dict(dir .. "/a", "Whole", { { "river", "water" } }, "m")
+        write_dict(dir .. "/b", "Damaged", { { "river", "water" } }, "m")
+        write_file(dir .. "/b.idx", "river") -- cut off
+        write_dict(dir .. "/c", "Whole as well", { { "river", "water" } }, "m")
+        T.eq(table.concat(e:build_all(), ", "), "Damaged")
+        for _, s in ipairs(e:status()) do
+            T.eq(s.supported, s.bookname ~= "Damaged", s.bookname)
+            T.eq(s.ready, s.bookname ~= "Damaged", s.bookname)
+        end
+        write_dict(dir .. "/b", "Damaged", { { "river", "water" } }, "m")
+        T.eq(#e:rebuild_all(), 0, "repaired since")
+    end)
+end)
+
+T.add("engine: a dictionary that loses its name while it is in use is left out, as sdcv does", function()
+    with_dir(function(dir, e)
+        write_dict(dir .. "/a", "Whole", { { "river", "water" } }, "m")
+        write_dict(dir .. "/b", "Second", { { "river", "water" } }, "m")
+        T.eq(found(e, "river"), "Whole: river, Second: river")
+        write_file(dir .. "/b.ifo", "StarDict's dict ifo file\nversion=2.4.2\nwordcount=1\nidxfilesize=14\nsametypesequence=m\n# replaced")
+        T.eq(found(e, "river"), "Whole: river")
+        local _, unread = e:lookup_words({ "river" })
+        T.eq(#unread, 0, "there is no name to give to sdcv")
+        T.eq(#e:build_all(), 0)
+    end)
 end)
 
 T.add("engine: empty dict dir defers to sdcv", function()
