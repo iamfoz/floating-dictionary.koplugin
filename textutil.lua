@@ -10,11 +10,19 @@ local TextUtil = {}
 
 local ok_utf8proc, Utf8Proc = pcall(require, "ffi/utf8proc")
 
--- The characters of a text. Bytes that are not UTF-8 are left out.
+-- The second bytes that UTF-8 allows, for the first bytes that do not go with all of them.
+local SECOND_BYTES = { [224] = "[\160-\191]", [237] = "[\128-\159]", [240] = "[\144-\191]", [244] = "[\128-\143]" }
+
+-- The characters of a text. Bytes that are not UTF-8 are left out: utf8proc would crash on them, and an older version
+-- may have cut a sentence in the middle of a letter.
 function TextUtil.chars(text)
 	local chars = {}
 	for char in tostring(text or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-		chars[#chars + 1] = char
+		local first = char:byte()
+		local length = first < 128 and 1 or first < 224 and 2 or first < 240 and 3 or 4
+		if #char >= length and char:find("^." .. (SECOND_BYTES[first] or "")) then
+			chars[#chars + 1] = char:sub(1, length)
+		end
 	end
 	return chars
 end
@@ -36,6 +44,27 @@ end
 function TextUtil.foldCase(text)
 	text = table.concat(chars_of(text))
 	return ok_utf8proc and Utf8Proc.lowercase(text) or text:lower()
+end
+
+local BASE_LETTERS = {}
+for base, letters in pairs({
+	a = "àáâãäåāăą", ae = "æ", c = "çćĉċč", d = "ďđð", e = "èéêëēĕėęě", g = "ĝğġģ", h = "ĥħ", i = "ìíîïĩīĭįı", j = "ĵ",
+	k = "ķ", l = "ĺļľŀł", n = "ñńņňŋ", o = "òóôõöøōŏő", oe = "œ", r = "ŕŗř", s = "śŝşšș", ss = "ß", t = "ţťŧț", th = "þ",
+	u = "ùúûüũūŭůűų", w = "ŵ", y = "ýÿŷ", z = "źżž",
+}) do
+	for _, letter in ipairs(chars_of(letters)) do
+		BASE_LETTERS[letter] = base
+	end
+end
+
+-- What a word is sorted by in an alphabetical list: "Éxito" stands among the words
+-- with "e". The devices themselves have no such rules.
+function TextUtil.sortKey(text)
+	local chars = chars_of(TextUtil.foldCase(text))
+	for i, char in ipairs(chars) do
+		chars[i] = BASE_LETTERS[char] or char
+	end
+	return table.concat(chars)
 end
 
 -- Whether two words only differ in their endings, like the forms of one word do
@@ -126,6 +155,59 @@ local function sentenceEnd(chars, index)
 		end
 	end
 	return last
+end
+
+local RAISED_DIGITS = set("⁰¹²³⁴⁵⁶⁷⁸⁹") -- the mark of a footnote, or of one of several entries
+
+local function isInsideWord(char)
+	return char ~= nil and not (char:match("^[%c%s%p]$") or SPACES[char] or OPENING[char] or CLOSING[char]
+		or ENDS_SENTENCE[char] or RAISED_DIGITS[char])
+end
+
+--- Finds a word in a sentence, whatever its case. A whole word goes before a part of one: "set" stands at the end of
+-- "The sunset is set.".
+-- @bool only_whole do not take a part of a word
+-- @treturn string the text before it, the word as it is written there, and the text after it; or nil if it is not there
+function TextUtil.splitAt(sentence, word, only_whole)
+	local chars, wanted = chars_of(sentence), chars_of(word)
+	local function matchesAt(first)
+		for i, char in ipairs(wanted) do
+			local other = chars[first + i - 1]
+			if other ~= char and TextUtil.lower(other) ~= TextUtil.lower(char) then
+				return false
+			end
+		end
+		return true
+	end
+
+	local found
+	for first = 1, #wanted > 0 and #chars - #wanted + 1 or 0 do
+		if matchesAt(first) then
+			local is_whole = not isInsideWord(chars[first - 1]) and not isInsideWord(chars[first + #wanted])
+			found = (is_whole or not found and not only_whole) and first or found
+			if is_whole then
+				break
+			end
+		end
+	end
+	if not found then
+		return nil
+	end
+	local last = found + #wanted - 1
+	return table.concat(chars, "", 1, found - 1), table.concat(chars, "", found, last), table.concat(chars, "", last + 1)
+end
+
+--- A sentence with a word marked in all its places. A part of a word counts only if the word does not stand there by itself.
+-- @tparam function mark gets the word as it is written there, and returns it with the marks
+function TextUtil.mark(sentence, word, mark)
+	local parts, rest = {}, sentence
+	local before, found, after = TextUtil.splitAt(sentence, word)
+	while before do
+		parts[#parts + 1] = before .. mark(found)
+		rest = after
+		before, found, after = TextUtil.splitAt(rest, word, true)
+	end
+	return table.concat(parts) .. rest
 end
 
 --- The sentence that a word stands in, exactly as it is printed.

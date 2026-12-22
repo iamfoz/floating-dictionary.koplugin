@@ -532,7 +532,17 @@ function FloatingDictionary:onReaderReady()
 		return
 	end
 	self.word_review_shown_for_this_book = true
-	self:scheduleWordReview(false)
+	local is_reload = self.reloaded_file == self.ui.document.file
+	FloatingDictionary.reloaded_file = nil
+	if not is_reload then
+		self:scheduleWordReview(false)
+	end
+end
+
+-- KOReader also loads the book that is open once more by itself, after a change of the font size for example. That makes
+-- a new instance of this plugin, so the file is kept in the class.
+function FloatingDictionary:onPreserveCurrentSession()
+	FloatingDictionary.reloaded_file = self.ui.document and self.ui.document.file
 end
 
 -- Fired by KOReader every time the device wakes up. Unlike onReaderReady this
@@ -608,6 +618,10 @@ function FloatingDictionary:scheduleWordReview(is_resume)
 		UIManager:unschedule(self.pending_word_review_task)
 	end
 	self.pending_word_review_task = function()
+		if Device.screen_saver_mode and not self._suspended then
+			-- KOReader waits for a tap or a gesture that ends the sleep screen, and does not always tell when it came.
+			return UIManager:scheduleIn(1, self.pending_word_review_task)
+		end
 		self.pending_word_review_task = nil
 		if self._suspended or not self:isPageUndisturbed() then
 			return
@@ -4498,17 +4512,23 @@ function FloatingDictionary:runAction(action_id, dict_self, search_text, lookup,
 	return proceed()
 end
 
+-- The names of the dictionaries that are switched on for this book, in the reader's order.
+function FloatingDictionary:getDictionariesOfBook()
+	local disabled, names = self.ui.dictionary.doc_disabled_dicts or {}, {}
+	for _, name in ipairs(self:getDictionaryOrderSetting()) do
+		if not disabled[name] then
+			table.insert(names, name)
+		end
+	end
+	return names
+end
+
 -- What the dictionaries say about a word, without showing anything: the entries as a look-up in the book would get
 -- them, or nil. Asks the dictionaries that are switched on for this book. "rivers" is answered with "river", but not
 -- "ripe", which happens to look like it.
 function FloatingDictionary:findEntries(word)
 	local dictionary = self.ui.dictionary
-	local names = {}
-	for _, name in ipairs(self:getDictionaryOrderSetting()) do
-		if not (dictionary.doc_disabled_dicts and dictionary.doc_disabled_dicts[name]) then
-			table.insert(names, name)
-		end
-	end
+	local names = self:getDictionariesOfBook()
 	if #names == 0 then
 		return nil -- to KOReader, an empty list means all of them
 	end
@@ -5344,6 +5364,8 @@ function FloatingDictionary:showReviewPopup(word, results)
 			next_callback = function()
 				return showReviewResult(current_index + 1)
 			end,
+			-- The screen was turned: the card may not fit it any more.
+			onScreenResize = closeAllReviewPopups,
 			close_preview_callback = function()
 				-- Tap-outside must behave exactly like the normal dictionary
 				-- popup: it closes the *entire* stack of currently open

@@ -4,11 +4,13 @@ when a book is opened or the device wakes up, the list of all words, and the
 flashcards. The words themselves are kept by wordstore.lua.
 --]]--
 
+local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")
+local Event = require("ui/event")
 local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
@@ -20,6 +22,7 @@ local lfs = require("libs/libkoreader-lfs")
 local LineWidget = require("ui/widget/linewidget")
 local RenderText = require("ui/rendertext")
 local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
+local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 local Size = require("ui/size")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
@@ -28,10 +31,14 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local util = require("util")
 local T = require("ffi/util").template
+local TextUtil = require("textutil")
 local WordStore = require("wordstore")
 local _ = require("l10n").gettext
 
 local Screen = Device.screen
+
+-- Without this, the "random" words are the same ones in the same order every time that KOReader is started.
+math.randomseed(os.time())
 
 local WordReview = {}
 
@@ -120,9 +127,10 @@ local function wrapSwipeable(widget, on_swipe_left, on_swipe_right)
 		Swipe = { GestureRange:new({ ges = "swipe", range = wrapper.dimen }) },
 	}
 	wrapper.onSwipe = function(_, _, ges)
-		if ges.direction == "west" and on_swipe_left then
+		local direction = BD.flipDirectionIfMirroredUILayout(ges.direction)
+		if direction == "west" and on_swipe_left then
 			on_swipe_left()
-		elseif ges.direction == "east" and on_swipe_right then
+		elseif direction == "east" and on_swipe_right then
 			on_swipe_right()
 		end
 		return true
@@ -204,23 +212,31 @@ local function fitWordInBox(word, face, max_w)
 	return sub .. ELLIPSIS
 end
 
--- Picks the largest font size (from max_size down to min_size) at which
--- `text` still fits within `max_w` at `font_name` -- used for the
--- Flashcards card's headline word (see showFlashcardsScreen below) so a
--- long word shrinks to stay on one line and fully readable instead of
--- ever overflowing the card horizontally (which fitWordInBox's ellipsis
--- truncation would otherwise do -- undesirable here since the whole point
--- of the card is to show the complete word).
-local function fitFaceToWidth(text, font_name, max_w, max_size, min_size)
+-- The Flashcards card's headline word (see showFlashcardsScreen below), at the
+-- largest font size (from max_size down to min_size) at which it stays on one
+-- line of `width`: the card shows the complete word, unlike the boxes of the
+-- list. What is too long even for min_size gets more lines, as far as max_h
+-- allows.
+local function buildHeadline(text, width, max_h, max_size, min_size)
 	local size = max_size
-	while size > min_size do
-		local face = Font:getFace(font_name, size)
-		if RenderText:sizeUtf8Text(0, nil, face, text or "").x <= max_w then
-			return face, size
+	while true do
+		local widget = TextBoxWidget:new({
+			text = text,
+			face = Font:getFace("cfont", size),
+			bold = true,
+			width = width,
+			height = size == min_size and max_h or nil,
+			height_adjust = true,
+			height_overflow_show_ellipsis = true,
+			alignment = "center",
+			auto_para_direction = true,
+		})
+		if size == min_size or widget:getAllLineCount() == 1 then
+			return widget
 		end
+		widget:free()
 		size = size - 1
 	end
-	return Font:getFace(font_name, min_size), min_size
 end
 
 -- Lays any number of items out as equal-width tabs across `width` (the last
@@ -292,104 +308,44 @@ local function buildWordRow(row, box_w, box_h, dimmed, callback, hold_callback)
 	return wrapTappable(frame, callback, hold_callback)
 end
 
--- Strips the target word down to just its letters/digits, lowercased, so it
--- can be compared against a word encountered inside a paragraph regardless
--- of surrounding punctuation or case (e.g. "them," or "Them" both match
--- "them").
-local function normalizeForMatch(str)
-	return (str or ""):lower():gsub("[^%w]", "")
+-- `text` with `target_word` in bold, for a TextBoxWidget: the looked-up word
+-- stands out clearly from the rest of its sentence.
+local function emphasize(text, target_word)
+	if not TextUtil.splitAt(text, target_word) then
+		-- Older versions saved "don't" also where the book has "don’t".
+		target_word = target_word:gsub("'", "’")
+	end
+	return TextBoxWidget.PTF_HEADER .. TextUtil.mark(text, target_word, function(word)
+		return TextBoxWidget.PTF_BOLD_START .. word .. TextBoxWidget.PTF_BOLD_END
+	end)
 end
 
--- Renders `text` word-wrapped inside `width`, exactly like a plain
--- TextBoxWidget would, except that any token whose letters match
--- `target_word` (case/punctuation-insensitive) is drawn in italics instead
--- of the regular face -- e.g. with target_word = "them":
---   "I really need them," said Amy decidedly.
--- becomes the same sentence with only "them" in italics, everything else
--- untouched. Falls back to a plain TextBoxWidget if no italic face is
--- available or no token matches, so this never breaks rendering.
--- `centered`, when true, horizontally centers each wrapped line within
--- `width` instead of the default left alignment -- used by the Flashcards
--- card (see showFlashcardsScreen below) to keep the context paragraph
--- visually centered together with the word above it, per the card's
--- centered layout.
-local function buildHighlightedParagraph(text, target_word, width, face, italic_face, fgcolor, centered)
-	local plain_alignment = centered and "center" or "left"
-	if not text or text == "" then
-		return TextBoxWidget:new({ text = "", face = face, width = width, alignment = plain_alignment, fgcolor = fgcolor })
-	end
+-- KOReader's util.htmlToPlainText only knows <br> and <p>. Without this, the
+-- meanings of a word would run together when they stand in a list.
+local BLOCK_TAGS = {}
+for tag in ("blockquote dd div dl dt h1 h2 h3 h4 h5 h6 hr li ol table tr ul"):gmatch("%w+") do
+	BLOCK_TAGS[tag] = true
+end
 
-	local target_norm = normalizeForMatch(target_word)
-	if not italic_face or not target_norm or target_norm == "" then
-		return TextBoxWidget:new({ text = text, face = face, width = width, alignment = plain_alignment, fgcolor = fgcolor })
-	end
-
-	local space_w = RenderText:sizeUtf8Text(0, nil, face, " ").x
-	local line_h = 0
-	local tokens = {}
-	for token in text:gmatch("%S+") do
-		-- The looked-up word itself is shown in italics AND bold, so it
-		-- stands out clearly from the rest of the context paragraph.
-		local is_target = normalizeForMatch(token) == target_norm
-		local use_face = is_target and italic_face or face
-		-- Safety clamp: an unusually long single token (a long compound
-		-- word, a URL, ...) that's wider than the whole available width on
-		-- its own would otherwise sit on its own line and still overflow
-		-- it -- truncate it (same ellipsis convention as fitWordInBox)
-		-- rather than ever letting a line exceed `width`.
-		local display_token = fitWordInBox(token, use_face, width)
-		local widget = TextWidget:new({ text = display_token, face = use_face, fgcolor = fgcolor, bold = is_target or nil })
-		local size = widget:getSize()
-		line_h = math.max(line_h, size.h)
-		table.insert(tokens, { widget = widget, w = size.w })
-	end
-
-	local lines = {}
-	local current_line, current_w = {}, 0
-	for _, tok in ipairs(tokens) do
-		local added_w = (#current_line > 0 and (current_w + space_w) or current_w) + tok.w
-		if #current_line > 0 and added_w > width then
-			table.insert(lines, current_line)
-			current_line, current_w = { tok }, tok.w
-		else
-			if #current_line > 0 then current_w = current_w + space_w end
-			table.insert(current_line, tok)
-			current_w = current_w + tok.w
-		end
-	end
-	if #current_line > 0 then table.insert(lines, current_line) end
-
-	local line_groups = {}
-	for i, line in ipairs(lines) do
-		local pieces = {}
-		for j, tok in ipairs(line) do
-			table.insert(pieces, tok.widget)
-			if j < #line then
-				table.insert(pieces, HorizontalSpan:new({ width = space_w }))
-			end
-		end
-		local line_group = HorizontalGroup:new(pieces)
-		if centered then
-			line_group = CenterContainer:new({ dimen = Geom:new({ w = width, h = line_h }), line_group })
-		end
-		table.insert(line_groups, line_group)
-		if i < #lines then
-			table.insert(line_groups, VerticalSpan:new({ width = Screen:scaleBySize(4) }))
-		end
-	end
-
-	return VerticalGroup:new(line_groups)
+local function htmlToText(html)
+	html = html:gsub("</?(%w+)[^>]*>%s*", function(tag)
+		tag = tag:lower()
+		return BLOCK_TAGS[tag] and "\1" or (tag == "td" or tag == "th") and " " or nil
+	end)
+	-- One line break for all that stand together, but no tab goes: it indents a paragraph.
+	local text = util.htmlToPlainText(html):gsub("[%s\1]*\1[ \n\1]*", "\n")
+	return util.trim(text)
 end
 
 -- Full-bleed, single-purpose screen container shared by both the word list
 -- and the flashcards view: white background, no title bar of its own (each
--- caller builds its own header row as part of `body`), closes on outside
+-- caller builds its own header row as part of the body), closes on outside
 -- tap/Back key, same convention as every other full-screen panel already in
 -- this plugin.
 local FullScreenPanel = InputContainer:extend({
-	body = nil,
+	build_body = nil, -- function(panel) that returns what the panel shows
 	close_callback = nil,
-	-- Optional: the ScrollableContainer instance embedded in `body`, if any
+	-- Optional: the ScrollableContainer instance embedded in the body, if any
 	-- (see the word grid in showManageWordsScreen below). ScrollableContainer
 	-- looks this up via its show_parent to redraw only the scrolled region
 	-- instead of the whole screen.
@@ -397,7 +353,6 @@ local FullScreenPanel = InputContainer:extend({
 })
 
 function FullScreenPanel:init()
-	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
 	-- Deliberately no whole-screen "tap to close" gesture here: unlike a
 	-- centered popup card, this panel covers the entire screen, so there is
 	-- no "outside" region to tap -- and grabbing the whole area would steal
@@ -408,15 +363,35 @@ function FullScreenPanel:init()
 		self.key_events = { Close = { { Device.input.group.Back } } }
 	end
 	self.covers_fullscreen = true
+	self:build()
+end
+
+function FullScreenPanel:build()
+	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+	self.dimen = Geom:new({ x = 0, y = 0, w = screen_w, h = screen_h })
+	self.cropping_widget = nil
 	self[1] = FrameContainer:new({
 		background = Blitbuffer.COLOR_WHITE,
 		bordersize = 0,
 		padding = 0,
 		width = screen_w,
 		height = screen_h,
-		self.body,
+		self:build_body(),
 	})
-	self.dimen = Geom:new({ x = 0, y = 0, w = screen_w, h = screen_h })
+end
+
+-- Shows what has changed. In the same window: another one would make the whole
+-- screen flash, and would not stay behind the flashcards.
+function FullScreenPanel:update()
+	local old_body = self[1]
+	self:build()
+	old_body:handleEvent(Event:new("CloseWidget")) -- gives its memory back
+	UIManager:setDirty(self, "ui")
+end
+
+-- The device was turned, or the window has got another size.
+function FullScreenPanel:onScreenResize()
+	self:update()
 end
 
 function FullScreenPanel:onShow()
@@ -821,8 +796,9 @@ function WordReview:pickFallbackWord(plugin)
 	-- are tried in that exact order (rather than picked uniformly at random
 	-- across all installed dictionaries), so which dictionary the fallback
 	-- word happens to come from is consistent with the rest of the plugin's
-	-- behavior, even though the word itself is randomly chosen.
-	local order = plugin:getDictionaryOrderSetting()
+	-- behavior, even though the word itself is randomly chosen. One that is
+	-- switched off for this book could not say what its word means.
+	local order = plugin:getDictionariesOfBook()
 
 	for _ = 1, FALLBACK_SAMPLE_ATTEMPTS do
 		for _, dict_name in ipairs(order) do
@@ -884,6 +860,9 @@ function WordReview:maybeShowReview(plugin, trigger)
 			return
 		end
 	end
+	if not plugin:isPreviewEnabled() then
+		return
+	end
 
 	-- A word may have no entry in the dictionaries that are on for this book. Then
 	-- another one, but not for long: a look-up can take a second on a slow device.
@@ -939,14 +918,20 @@ function WordReview:showManageWordsScreen(plugin)
 	-- pending words), "mastered" (every mastered word, from any book).
 	local filter = has_book and "book" or "all" -- "book" | "all" | "mastered"
 
-	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
-	local content_w = screen_w - 2 * SIDE_MARGIN
+	local scroll_container -- the words, when there are too many for the screen
 
 	local rebuild -- forward declaration
 
 	local function sortAlpha(list)
+		local keys = {}
+		for _, row in ipairs(list) do
+			keys[row] = TextUtil.sortKey(row.word)
+		end
 		table.sort(list, function(a, b)
-			return (a.word or ""):lower() < (b.word or ""):lower()
+			if keys[a] ~= keys[b] then
+				return keys[a] < keys[b]
+			end
+			return (a.word or "") < (b.word or "")
 		end)
 		return list
 	end
@@ -1018,6 +1003,14 @@ function WordReview:showManageWordsScreen(plugin)
 		selected = {}
 	end
 
+	local function showTab(name)
+		if name ~= filter then
+			filter = name
+			scroll_container = nil -- begins at the top
+		end
+		rebuild()
+	end
+
 	local function confirmAndDelete(rows_to_delete, message, delete)
 		UIManager:show(ConfirmBox:new({
 			text = message,
@@ -1037,9 +1030,8 @@ function WordReview:showManageWordsScreen(plugin)
 	-- straight back here on the Mastered tab.
 	local function jumpToMastered()
 		if selected then exitSelectMode() end
-		filter = "mastered"
 		reloadRows()
-		rebuild()
+		showTab("mastered")
 	end
 
 	-- Tapping a single word (outside select mode) now reuses the exact same
@@ -1216,10 +1208,10 @@ function WordReview:showManageWordsScreen(plugin)
 	-- same rebuild-from-scratch convention already used by this plugin's
 	-- other ad-hoc popups (see main.lua's showButtonSettingsMenu/rebuild),
 	-- so every bit of state is always reflected immediately without any
-	-- partial-widget bookkeeping. Returns (body, scroll_container) -- the
-	-- latter, if any, is wired into FullScreenPanel.cropping_widget by
-	-- rebuild() below.
-	local function buildBody()
+	-- partial-widget bookkeeping.
+	local function buildBody(panel)
+		local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+		local content_w = screen_w - 2 * SIDE_MARGIN
 		local shown_rows = filteredRows()
 		local mastered_n = masteredCount()
 		local book_n = bookCount()
@@ -1234,16 +1226,7 @@ function WordReview:showManageWordsScreen(plugin)
 			end
 		end)
 		local close_icon = textButton("✕", UI_FONT_SIZE + 2, false, nil, function()
-			if selected then
-				-- Inside multi-select mode, the ✕ only deselects everything
-				-- and returns to the normal list -- it must never close Word
-				-- Review itself (that used to happen because this button
-				-- unconditionally called screen:onClose()).
-				exitSelectMode()
-				rebuild()
-			else
-				screen:onClose()
-			end
+			screen:onClose()
 		end)
 		local title_widget = TextWidget:new({
 			text = T(_("Word Review (%1)"), #rows),
@@ -1261,23 +1244,20 @@ function WordReview:showManageWordsScreen(plugin)
 			local book_tab = textButton(T(_("This Book (%1)"), book_n), UI_FONT_SIZE - 2,
 				filter == "book", filter == "book" and COLOR_NAV_TEXT or COLOR_MUTED, function()
 					if selected then return end
-					filter = "book"
-					rebuild()
+					showTab("book")
 				end)
 			table.insert(tabs, book_tab)
 		end
 		local all_tab = textButton(T(_("All (%1)"), all_n), UI_FONT_SIZE - 2,
 			filter == "all", filter == "all" and COLOR_NAV_TEXT or COLOR_MUTED, function()
 				if selected then return end
-				filter = "all"
-				rebuild()
+				showTab("all")
 			end)
 		table.insert(tabs, all_tab)
 		local mastered_tab = textButton(T(_("Mastered (%1)"), mastered_n), UI_FONT_SIZE - 2,
 			filter == "mastered", filter == "mastered" and COLOR_NAV_TEXT or COLOR_MUTED, function()
 				if selected then return end
-				filter = "mastered"
-				rebuild()
+				showTab("mastered")
 			end)
 		table.insert(tabs, mastered_tab)
 		local sub_bar = tabRow(tabs, content_w, SUBBAR_HEIGHT)
@@ -1305,8 +1285,6 @@ function WordReview:showManageWordsScreen(plugin)
 		-- then wrap to the next row -- by simply walking `shown_rows` in
 		-- order and appending each box to the current row until it holds
 		-- GRID_COLS boxes; it never starts a row from the middle column.
-		local grid_inner_w = content_w
-		local box_w = math.floor((grid_inner_w - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS)
 		local box_h = Font:getFace("cfont", UI_FONT_SIZE - 1).orig_size + Screen:scaleBySize(18)
 
 		local reserved_h = SIDE_MARGIN -- top margin
@@ -1316,6 +1294,13 @@ function WordReview:showManageWordsScreen(plugin)
 			+ HAIRLINE + SECTION_GAP
 			+ BOTTOM_BUTTON_HEIGHT + SIDE_MARGIN
 		local list_area_h = math.max(box_h, screen_h - reserved_h)
+
+		-- More words than fit on the screen leave room for the scroll bar.
+		local line_h = box_h + GRID_GAP
+		local n_lines = math.ceil(#shown_rows / GRID_COLS)
+		local is_scrollable = n_lines * line_h - GRID_GAP > list_area_h
+		local grid_inner_w = content_w - (is_scrollable and ScrollableContainer:getScrollbarWidth() or 0)
+		local box_w = math.floor((grid_inner_w - (GRID_COLS - 1) * GRID_GAP) / GRID_COLS)
 
 		local grid_rows = {}
 		if #shown_rows == 0 then
@@ -1358,30 +1343,31 @@ function WordReview:showManageWordsScreen(plugin)
 					table.insert(current_row_children, HorizontalSpan:new({ width = GRID_GAP }))
 				end
 				if col == GRID_COLS or idx == #shown_rows then
-					local row_group = HorizontalGroup:new(current_row_children)
-					if col == GRID_COLS then
-						-- box_w is floor()'d (grid_inner_w isn't always
-						-- evenly divisible by GRID_COLS), so a FULL row of
-						-- boxes can end up a pixel or two narrower than
-						-- grid_inner_w. Centering only a full row -- instead
-						-- of leaving it flush against the left edge --
-						-- splits that leftover evenly on both sides, so the
-						-- middle column's box always sits exactly on the
-						-- interface's true center rather than drifting
-						-- left/right by however many pixels floor() dropped.
-						table.insert(grid_rows, CenterContainer:new({
-							dimen = Geom:new({ w = grid_inner_w, h = row_group:getSize().h }),
-							row_group,
-						}))
-					else
+					if col < GRID_COLS then
 						-- A PARTIAL final row (fewer than GRID_COLS words --
 						-- e.g. just 1 or 2 total words) must never be
 						-- centered: it always starts filling from the first
-						-- (leftmost) column, left-aligned, exactly like a
-						-- full row would.
-						table.insert(grid_rows, row_group)
+						-- (leftmost) column, exactly like a full row would,
+						-- so empty space stands in for the missing boxes.
+						table.insert(current_row_children, HorizontalSpan:new({
+							width = (GRID_COLS - col) * (box_w + GRID_GAP) - GRID_GAP,
+						}))
 					end
-					if idx < #shown_rows then
+					local row_group = HorizontalGroup:new(current_row_children)
+					-- box_w is floor()'d (grid_inner_w isn't always
+					-- evenly divisible by GRID_COLS), so a row of
+					-- boxes can end up a pixel or two narrower than
+					-- grid_inner_w. Centering it -- instead
+					-- of leaving it flush against the left edge --
+					-- splits that leftover evenly on both sides, so the
+					-- middle column's box always sits exactly on the
+					-- interface's true center rather than drifting
+					-- left/right by however many pixels floor() dropped.
+					table.insert(grid_rows, CenterContainer:new({
+						dimen = Geom:new({ w = grid_inner_w, h = row_group:getSize().h }),
+						row_group,
+					}))
+					if idx < #shown_rows or is_scrollable then
 						table.insert(grid_rows, VerticalSpan:new({ width = GRID_GAP }))
 					end
 					current_row_children = {}
@@ -1391,15 +1377,40 @@ function WordReview:showManageWordsScreen(plugin)
 		end
 		local grid_content = VerticalGroup:new(grid_rows)
 
-		local scroll_container
 		local list_widget
-		if grid_content:getSize().h > list_area_h then
+		if is_scrollable then
+			-- Whole lines only, and the list stays where it was, unless the words
+			-- that stood there are gone.
+			local visible_h = math.max(1, math.floor(list_area_h / line_h)) * line_h
+			local offset = scroll_container and scroll_container:getScrolledOffset().y or 0
+			if offset > (n_lines - 1) * line_h then
+				offset = n_lines * line_h - visible_h
+			end
 			scroll_container = ScrollableContainer:new({
-				dimen = Geom:new({ w = content_w, h = list_area_h }),
+				dimen = Geom:new({ w = content_w, h = visible_h }),
+				show_parent = panel,
 				grid_content,
 			})
-			list_widget = scroll_container
+			panel.cropping_widget = scroll_container
+			scroll_container:setScrolledOffset(Geom:new({ x = 0, y = offset }))
+			scroll_container:initState()
+			-- Swipes and page keys stop at these lines. Any earlier, and KOReader
+			-- would move the list to one of them now.
+			scroll_container.step_scroll_grid = {}
+			for line = 1, n_lines do
+				local bottom = line * line_h
+				scroll_container.step_scroll_grid[line] = {
+					top = bottom - line_h,
+					bottom = bottom - 1,
+					content_bottom = bottom - GRID_GAP - 1,
+				}
+			end
+			list_widget = VerticalGroup:new({
+				scroll_container,
+				VerticalSpan:new({ width = list_area_h - visible_h }),
+			})
 		else
+			scroll_container = nil
 			-- Top-aligned: the grid sits right under the tabs and grows
 			-- downward, with the leftover room (if any) pushed below it as
 			-- plain empty space -- never vertically centered. The total
@@ -1468,23 +1479,26 @@ function WordReview:showManageWordsScreen(plugin)
 			HorizontalSpan:new({ width = SIDE_MARGIN }),
 		})
 
-		return body, scroll_container
+		return body
 	end
 
 	rebuild = function()
-		if screen then
-			pcall(function() UIManager:close(screen) end)
-		end
-		local body, scroll_container = buildBody()
-		screen = FullScreenPanel:new({ body = body, cropping_widget = scroll_container })
-		if scroll_container then
-			scroll_container.show_parent = screen
-		end
-		UIManager:show(screen)
+		screen:update()
 	end
 
 	reloadRows()
-	rebuild()
+	screen = FullScreenPanel:new({ build_body = buildBody })
+	function screen:onClose()
+		if selected then
+			-- Inside multi-select mode, the ✕ and the Back key only deselect
+			-- everything and return to the normal list.
+			exitSelectMode()
+			rebuild()
+			return true
+		end
+		return FullScreenPanel.onClose(self)
+	end
+	UIManager:show(screen)
 end
 
 -------------------------------------------------------------------------------
@@ -1538,9 +1552,8 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 	local definition_mode = false
 	local definition_entries = nil
 	local dict_index = 1
+	local scroll_text = nil -- the text on the card, when there is not enough room for it
 
-	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
-	local content_w = screen_w - 2 * SIDE_MARGIN
 	-- Horizontal padding stays generous (this is what keeps the context/
 	-- definition text away from the left/right border); top and bottom are
 	-- their own, much smaller, values so the header row and the Mastered/
@@ -1559,10 +1572,6 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 	-- up rather than swallowing all of it.
 	local CARD_GAP = Screen:scaleBySize(10) -- now just the card's side margin from the screen edge
 	local ARROW_RECLAIM_W = Screen:scaleBySize(30)
-	local CARD_WIDTH = math.min(
-		math.floor(screen_w * 0.82) + 2 * ARROW_RECLAIM_W,
-		screen_w - 2 * CARD_GAP
-	)
 
 	local rebuild -- forward declaration
 
@@ -1578,6 +1587,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		definition_mode = false
 		definition_entries = nil
 		dict_index = 1
+		scroll_text = nil
 	end
 
 	local function goPrev()
@@ -1626,7 +1636,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		local row = rows[index]
 		local entries = {}
 		for _, entry in ipairs(plugin:findEntries(row.word) or {}) do
-			local text = entry.is_html and util.htmlToPlainText(entry.definition) or entry.definition
+			local text = entry.is_html and htmlToText(entry.definition) or entry.definition
 			if text ~= "" then
 				table.insert(entries, { dict = entry.dict or "", text = text })
 			end
@@ -1635,6 +1645,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			definition_entries = entries
 			dict_index = 1
 			definition_mode = true
+			scroll_text = nil
 			rebuild()
 		elseif plugin.notify then
 			plugin:notify(T(_("No definition found for \"%1\"."), row.word))
@@ -1648,11 +1659,18 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 	local function switchDict(delta)
 		if not definition_entries or #definition_entries <= 1 then return end
 		dict_index = ((dict_index - 1 + delta) % #definition_entries) + 1
+		scroll_text = nil
 		rebuild()
 	end
 
-	local function buildBody()
+	local function buildBody(panel)
 		local row = rows[index]
+		local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+		local content_w = screen_w - 2 * SIDE_MARGIN
+		local CARD_WIDTH = math.min(
+			math.floor(screen_w * 0.82) + 2 * ARROW_RECLAIM_W,
+			screen_w - 2 * CARD_GAP
+		)
 
 		local exit_btn = textButton("‹  " .. _("Exit Flashcards"), UI_FONT_SIZE - 1, false, COLOR_NAV_TEXT, exit)
 		local mastered_label = textButton(
@@ -1704,50 +1722,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		end
 		local card_header = edgeRow(see_def_btn, header_right, card_inner_w, Screen:scaleBySize(28))
 
-		local word_face = fitFaceToWidth(row.word, "cfont", card_inner_w, 34, 18)
-		local word_widget = TextWidget:new({
-			text = row.word,
-			face = word_face,
-			bold = true,
-		})
-		local word_row = CenterContainer:new({
-			dimen = Geom:new({ w = card_inner_w, h = word_widget:getSize().h }),
-			word_widget,
-		})
-
-		-- The context paragraph, with the looked-up word itself shown in
-		-- italics -- also doubles as the reference size for the definition
-		-- body below, so a definition card stays practically the same size
-		-- as its context card instead of stretching into a tall rectangle.
-		local context_text = (row.context and row.context ~= "")
-			and row.context
-			or _("(no context saved for this word)")
-		local italic_face = Font:getFace("NotoSans-Italic.ttf", 16)
-		local context_widget = buildHighlightedParagraph(
-			context_text, row.context_word or row.word, card_inner_w, Font:getFace("cfont", 16), italic_face, nil, true)
-		local reference_body_h = math.max(context_widget:getSize().h, Screen:scaleBySize(90)) * 1.45
-
-		local body_widget
-		local body_scroll_container
-		if definition_mode then
-			local def_widget = TextBoxWidget:new({
-				text = definition_entries[dict_index].text,
-				face = Font:getFace("cfont", 16),
-				width = card_inner_w,
-				alignment = "left",
-			})
-			if def_widget:getSize().h > reference_body_h then
-				body_scroll_container = ScrollableContainer:new({
-					dimen = Geom:new({ w = card_inner_w, h = reference_body_h }),
-					def_widget,
-				})
-				body_widget = body_scroll_container
-			else
-				body_widget = def_widget
-			end
-		else
-			body_widget = context_widget
-		end
+		local word_row = buildHeadline(row.word, card_inner_w, math.floor(screen_h / 5), 34, 18)
 
 		local mastered_text = row.mastered and ("↩ " .. _("Move to Review")) or _("Mark as Mastered")
 		local mastered_btn = textButton(mastered_text, UI_FONT_SIZE - 2, row.mastered and true or false, COLOR_NAV_TEXT, toggleMastered)
@@ -1794,8 +1769,8 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			VerticalSpan:new({ width = SECTION_GAP * 4 }),
 			word_row,
 			VerticalSpan:new({ width = SECTION_GAP * 4 }),
-			body_widget,
 		}
+		local body_position = #card_children + 1
 		if not definition_mode then
 			local book_label, authors = WordStore.titleOf(row)
 			book_label = book_label or ""
@@ -1818,6 +1793,60 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		table.insert(card_children, mastered_row)
 
 		local card_body = VerticalGroup:new(card_children)
+
+		-- The text gets the room that is left, or the last row of the card could
+		-- be below the edge of the screen. If that is not enough, it scrolls.
+		local top_used_h = SIDE_MARGIN + TOP_BAR_HEIGHT + SECTION_GAP + HAIRLINE
+		local card_max_h = screen_h - top_used_h - SIDE_MARGIN
+		local body_max_h = card_max_h - card_body:getSize().h
+			- CARD_HEADER_TOP_PAD - CARD_BOTTOM_PAD - 2 * HAIRLINE - 2 * SECTION_GAP
+
+		local function newText(class, text, alignment, height)
+			return class:new({
+				text = text,
+				face = Font:getFace("cfont", 16),
+				width = card_inner_w,
+				height = height,
+				height_adjust = true,
+				alignment = alignment,
+				auto_para_direction = true,
+				scroll_by_pan = true,
+				dialog = panel,
+			})
+		end
+
+		-- The context paragraph, with the looked-up word itself in bold -- also
+		-- doubles as the reference size for the definition, so a definition
+		-- card stays practically the same size as its context card instead of
+		-- stretching into a tall rectangle.
+		local text = (row.context and row.context ~= "")
+			and emphasize(row.context, row.context_word or row.word)
+			or _("(no context saved for this word)")
+		local alignment = "center"
+		local body_widget = newText(TextBoxWidget, text, alignment, body_max_h)
+		if definition_mode then
+			body_max_h = math.min(body_max_h, math.max(body_widget:getSize().h, Screen:scaleBySize(90)) * 1.45)
+			body_widget:free()
+			text, alignment = definition_entries[dict_index].text, "left"
+			body_widget = newText(TextBoxWidget, text, alignment, body_max_h)
+		end
+		if body_widget:getAllLineCount() > body_widget:getVisLineCount() then
+			local visible_h = body_widget:getTextHeight()
+			body_widget:free()
+			body_widget = newText(ScrollTextWidget, text, alignment, visible_h)
+			if scroll_text then
+				-- It stays where it was, also when a rotation has given it other lines.
+				local old, new = scroll_text.text_widget, body_widget.text_widget
+				new.virtual_line_num = 1 + math.floor((old.virtual_line_num - 1) * new:getAllLineCount() / old:getAllLineCount())
+				new:update()
+				body_widget:resetScroll()
+			end
+			scroll_text = body_widget
+		else
+			scroll_text = nil
+		end
+		table.insert(card_body, body_position, body_widget)
+		card_body:resetLayout()
 
 		local card = FrameContainer:new({
 			background = Blitbuffer.COLOR_WHITE,
@@ -1860,8 +1889,7 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 		-- above).
 		local nav_row = card
 
-		local top_used_h = SIDE_MARGIN + TOP_BAR_HEIGHT + SECTION_GAP + HAIRLINE
-		local remaining_h = math.max(nav_row:getSize().h, screen_h - top_used_h - SIDE_MARGIN)
+		local remaining_h = math.max(nav_row:getSize().h, card_max_h)
 		local centered_nav_row = CenterContainer:new({
 			dimen = Geom:new({ w = screen_w, h = remaining_h }),
 			nav_row,
@@ -1879,28 +1907,15 @@ function WordReview:showFlashcardsScreen(plugin, rows, on_close, opts)
 			centered_nav_row,
 		})
 
-		return body, body_scroll_container
+		return body
 	end
 
 	rebuild = function()
-		if screen then
-			pcall(function() UIManager:close(screen) end)
-		end
-		local body, scroll_container = buildBody()
-		screen = FullScreenPanel:new({
-			body = body,
-			cropping_widget = scroll_container,
-			close_callback = function()
-				if on_close then on_close() end
-			end,
-		})
-		if scroll_container then
-			scroll_container.show_parent = screen
-		end
-		UIManager:show(screen)
+		screen:update()
 	end
 
-	rebuild()
+	screen = FullScreenPanel:new({ build_body = buildBody, close_callback = on_close })
+	UIManager:show(screen)
 end
 
 return WordReview
