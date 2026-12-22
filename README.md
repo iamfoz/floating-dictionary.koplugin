@@ -6,7 +6,7 @@ Select a word and a floating card appears with its definition, dictionary source
 
 The plugin also includes a configurable selection menu, per-book word review, dictionary result navigation, cascade lookups, and **FastDict**, an in-process StarDict lookup engine.
 
-**Current version: 6.2.0**
+**Current version: 6.2.5**
 
 ---
 
@@ -23,7 +23,11 @@ The plugin also includes a configurable selection menu, per-book word review, di
 9. [Word Review](#word-review)
 10. [Fast Lookups (FastDict)](#fast-lookups-fastdict)
 11. [Updating](#updating)
-12. [What's New in 6.2.0](#whats-new-in-620)
+12. [Troubleshooting](#troubleshooting)
+13. [Development](#development)
+14. [Licence and Credits](#licence-and-credits)
+
+What is new in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -31,8 +35,8 @@ The plugin also includes a configurable selection menu, per-book word review, di
 
 - **Floating dictionary card** instead of the standard full-screen dictionary window.
 - **Three popup styles:** Classic, Kobo, and Kindle.
-- **Cascade lookups:** tap a word inside a definition to open a new dictionary card. A breadcrumb trail lets you navigate back through the lookup chain.
-- **Multiple dictionary results:** browse several results for the same word with a result counter such as `1/3` and previous/next arrows.
+- **Cascade lookups:** long-press a word inside a definition, or tap a link, to look it up on a new dictionary card. A breadcrumb trail lets you navigate back through the lookup chain.
+- **Multiple dictionary results:** browse several results for the same word with a result counter such as `1/3`, previous/next arrows, and the page-turn buttons at the start or end of a definition.
 - **Dictionary order:** choose which installed dictionary is searched first.
 - **Configurable footer buttons:** Highlight, Wikipedia, Translate, Fulltext search, and Save for review.
   - Show or hide buttons.
@@ -44,8 +48,8 @@ The plugin also includes a configurable selection menu, per-book word review, di
 - **Smart Highlight:** optionally turn any selection of two or more words into an instant highlight without opening the dictionary popup.
 - **Word Review:** save words while reading and review them later on a per-book basis.
 - **Vocabulary Builder integration:** optionally send saved words to KOReader's Vocabulary Builder plugin.
-- **FastDict:** an in-process StarDict engine for faster exact-word lookups.
-- **Appearance controls:** customize interface language, font, font size, card height, border appearance, popup position, highlight styles, and transition animations.
+- **FastDict:** an in-process StarDict engine for faster lookups.
+- **Appearance controls:** customise interface language, font, font size, card height, border appearance, popup position, highlight styles, and transition animations.
 - **Built-in updater:** check GitHub Releases for new versions directly from KOReader.
 
 ---
@@ -54,14 +58,14 @@ The plugin also includes a configurable selection menu, per-book word review, di
 
 - A device running **KOReader**, including Kobo, Kindle, Android, Linux, and other supported platforms.
 - At least one **StarDict dictionary** installed in KOReader.
-- An internet connection for **Wikipedia** and **Translate**.
+- An internet connection for **Wikipedia**, **Translate** and updates.
 - **Vocabulary Builder** is optional and only required if you want saved words mirrored there.
 
 ---
 
 ## Installation
 
-1. Download the latest release from the repository's **Releases** page.
+1. Download `floatingdictionary.koplugin.zip` from the latest release on the repository's **Releases** page.
 2. Unzip the downloaded archive.
 3. You should get a folder whose name ends in `.koplugin`.
 4. Copy the `.koplugin` folder into the `plugins` directory of your KOReader installation.
@@ -76,6 +80,8 @@ Typical locations include:
 6. Open a book.
 7. Open the main menu and go to the settings section.
 8. You should see **Floating Dictionary** in the KOReader menu.
+
+Version 6.2.4 and older look for updates in the repository of the original author, so replace them by hand once. Your settings and saved words are kept. If you have added icons of your own, copy them first: see [Manual Update](#manual-update).
 
 ---
 
@@ -108,13 +114,17 @@ Turns the floating dictionary card on or off.
 
 Checks GitHub Releases for a newer version of Floating Dictionary and installs it when available.
 
+### About
+
+Shows the farewell of DisastrousPatience83, who created the plugin, its version and build, and where updates come from.
+
 ---
 
 ### Appearance
 
 #### Language
 
-Sets the interface language used by the plugin.
+Sets the interface language used by the plugin: English, Spanish, Portuguese or Brazilian Portuguese.
 
 #### Preview Font
 
@@ -139,7 +149,7 @@ The **Kindle** style always uses **Screen edge** positioning.
 
 #### Card Height
 
-Sets the maximum height of the dictionary card as a percentage of the screen.
+Sets the maximum height of the dictionary card as a percentage of the screen. Up to 50 %, the card leaves the selected word visible, unless the text is very large and the screen is held sideways.
 
 #### Popup Font Size
 
@@ -174,9 +184,7 @@ The dictionary at the top of the list is given priority.
 
 #### Fast Lookups (FastDict)
 
-Turns the FastDict lookup engine on or off.
-
-See [fastdict](https://github.com/asxelot/fastdict.koplugin) for more information.
+Turns the FastDict lookup engine on or off. See [Fast Lookups (FastDict)](#fast-lookups-fastdict).
 
 ---
 
@@ -193,7 +201,7 @@ You can:
 - Rename button labels.
 - Assign custom icons.
 
-Only text buttons are managed here. Previous/next arrows and buttons supplied by other plugins are managed separately.
+The previous/next arrows are in the list, too. Buttons supplied by other plugins are managed separately.
 
 #### Enable Small Menu
 
@@ -221,7 +229,7 @@ Single-word selections are not affected.
 
 ### Word Review
 
-Contains the settings for the Word Review feature, including where words saved with **Save for review** are stored.
+Contains the settings for the Word Review feature: where words saved with **Save for review** are stored, when the review card appears, and which words it shows.
 
 ---
 
@@ -263,7 +271,7 @@ The Kindle style has the following layout:
 - The **dictionary source** appears at the bottom of the card, below a thin separator line.
 - Configured buttons appear as a row of tabs next to **Dictionary**, following the order configured by the user.
 - Hidden buttons are not displayed.
-- Tab labels are not truncated. If the labels do not fit, spacing is reduced first, followed by font-size reduction if necessary.
+- If the tab labels do not fit, spacing is reduced first, and then the font size. Only when even that is not enough do the longest labels lose their ends.
 - Only the previous/next navigation arrows remain in the footer.
 
 The Kindle style always uses **Screen edge** positioning regardless of the saved **Popup position** setting.
@@ -286,11 +294,9 @@ From there you can:
 - Move buttons up or down.
 - Set a custom **Button Text**.
 - Leave Button Text empty to restore the default single-letter label.
-- Choose a custom icon from the icons available on your device.
+- Choose a custom icon from those in the folder `floatingdictionary-images` of the plugin, where you can add your own `.svg` files. An icon that is named after its button, in a folder `icons` beside it, is used without being chosen: `highlight`, `wikipedia`, `vocabulary` or `translate`, with `.svg` or `.png` at the end.
 
-This menu only manages text buttons.
-
-Previous/next navigation arrows and buttons supplied by other plugins are managed elsewhere.
+The previous/next navigation arrows are in the list, too. Buttons supplied by other plugins are managed elsewhere.
 
 ### Buttons from Other Plugins
 
@@ -300,7 +306,7 @@ Open:
 
 Use **Show buttons from other plugins** as the master switch.
 
-All detected buttons supplied by other plugins are listed with their current position and visibility state.
+All detected buttons supplied by other plugins are listed with their current position on the card and visibility state. **Move up** and **Move down** also take them past the card's own buttons.
 
 Select a plugin button and configure:
 
@@ -336,6 +342,8 @@ By default, it provides actions such as:
 - Highlight
 - Note
 - Save
+
+It also comes up for a word that you type, or pick in a footnote or an article. Nothing is selected in the book then, so Highlight and Note are grey.
 
 ### Enabling the Menu
 
@@ -390,33 +398,34 @@ The default is **Both**.
 
 Saved words are associated with the book in which they were saved.
 
-The review card can also appear when you open a book.
+The review card can also appear when you open a book or wake the device. It shows a word that you have saved in this book and not mastered yet or, if there is none, a random word from your dictionaries. Under **Word Review** you can switch both occasions off, or choose where the words come from.
 
 Word Review is additionally available from the KOReader file browser, where you can manage your saved words.
+
+### Where the Words Are Kept
+
+In one file, `floatingdictionary_words.lua` in KOReader's `settings` folder, with a second copy beside it that ends in `.old`. Words stay with their book when it is renamed or moved, and outlive it when it is deleted. To take them to another device, copy this file too: neither the books nor KOReader's metadata folders contain them.
+
+Versions up to 6.2.4 had a file for every book. These are read once and left as they are. If you go back to such a version, it shows the words you had saved before the upgrade, but none saved after it.
 
 ---
 
 ## Fast Lookups (FastDict)
 
-**FastDict** is an in-process StarDict lookup engine designed to make exact-word dictionary lookups faster.
-
-Instead of starting KOReader's external dictionary process for every lookup, FastDict performs supported lookups directly inside KOReader.
+KOReader starts another program, sdcv, for every lookup. **FastDict** reads StarDict dictionaries inside KOReader instead, and finds the same entries, also for other forms of a word. See [fastdict](https://github.com/asxelot/fastdict.koplugin) for more information.
 
 Enable or disable it under:
 
 **Floating Dictionary > Dictionary > Fast lookups (FastDict)**
 
-If FastDict cannot handle a particular lookup, KOReader automatically falls back to its normal dictionary lookup method.
+sdcv is still used for:
 
-Fallbacks can occur with:
-
-- Fuzzy searches.
+- Words that are only spelt alike, when nothing else is found.
 - Special query syntax.
-- Unsupported dictionaries.
-- Engine errors.
-- Other lookup types not supported by FastDict.
+- Dictionaries that FastDict cannot read.
+- Lookups that stop FastDict with an error.
 
-Enabling FastDict should therefore only affect lookup speed. Unsupported lookups continue to use KOReader's normal method.
+For each dictionary, FastDict makes an index file (`.fdx`) beside it, or in KOReader's cache folder if it may not write there. That happens at the first lookup, or beforehand with **Build index caches now**.
 
 ---
 
@@ -428,7 +437,9 @@ Open:
 
 **Floating Dictionary > Check for updates**
 
-The plugin checks GitHub Releases for a newer version and installs it.
+The plugin checks GitHub Releases for a newer version, shows what is new, and installs it if you want. The download is checked and unpacked beside the installed version, which it only replaces as a whole. If anything goes wrong, nothing changes. Your own icons are kept.
+
+This needs KOReader v2025.10 or newer.
 
 ### Manual Update
 
@@ -436,14 +447,17 @@ You can also update manually:
 
 1. Download the new release.
 2. Unzip it.
-3. Replace the existing `.koplugin` folder with the new version.
-4. Restart KOReader.
+3. If you have added icons of your own to the folders `floatingdictionary-images` or `icons`, copy them.
+4. Replace the existing `.koplugin` folder with the new version, and put your icons back.
+5. Restart KOReader.
 
 ---
 
+## Troubleshooting
+
 ### My Custom Button Text Is Cut Off
 
-Update to **Floating Dictionary 6.2.0**.
+Update to the newest version of Floating Dictionary.
 
 Earlier versions imposed an approximately 80-pixel limit on custom button labels.
 
@@ -467,7 +481,7 @@ Make sure:
 
 is enabled.
 
-If you are using an older version, update to **6.2.0**. Version 6.2.0 fixes an issue with how the Small Selection Menu resolved its own buttons.
+In versions before 6.2.0, the Small Selection Menu could not find its own buttons. If you are using one of them, update to the newest version.
 
 ---
 
@@ -475,40 +489,33 @@ If you are using an older version, update to **6.2.0**. Version 6.2.0 fixes an i
 
 These options were removed in version **6.2.0**.
 
-See [What's New in 6.2.0](#whats-new-in-620).
+See [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## What's New in 6.2.0
+## Development
 
-### Added
+- **Unit tests** for the parts that work without KOReader:
+  `python3 test/make_fixture.py /tmp/fixture`, then `luajit run_tests.lua /tmp/fixture`
+- **Tests inside a real KOReader:** see [test/rig/README.md](test/rig/README.md).
+- **Translations** are in `l10n/*.po`, with the English text as the key.
 
-- **Kindle popup style.**
-- **Other Plugins** submenu for managing buttons supplied by other plugins.
-- Small Selection Menu now supports up to **five buttons**.
-- Small Selection Menu now supports buttons from other plugins.
-- Other-plugin buttons have their own configurable **Button Text** for the Small Selection Menu.
-- Connection check before launching Wikipedia or Translate.
+### Making a Release
 
-### Improved and Fixed
+1. Set the version in `_meta.lua` and at the top of this file. In `CHANGELOG.md`, put what is under **Unreleased** under the new version and the date, and add its link at the end of the file. Commit.
+2. Run `tools/build_release.sh`. It packs the last commit into `floatingdictionary.koplugin.zip`.
+3. Make a release on GitHub whose tag is the version, such as `v6.2.5`, and attach the zip file. Copy the new part of `CHANGELOG.md` into its description: readers see it before they install the update.
 
-- Custom **Button Text** is no longer truncated.
-- Small Selection Menu cards are no longer limited to 62% of the screen width.
-- **Buttons shown in preview** now lists only text buttons.
-- Cleaner behavior when launching buttons supplied by other plugins.
-- Cascade lookups preserve the configured popup position.
-- Small Selection Menu button resolution has been fixed.
-
-### Removed
-
-The following options were removed in version 6.2.0:
-
-- Display Mode:
-  - Personal
-  - Minimal
-  - Full
-  - Language learner
-- Select Mode
-- Extend Last Highlight
+An update leaves every icon alone that is already there. If you redraw one in `floatingdictionary-images`, give the file a new name.
 
 ---
+
+## Licence and Credits
+
+Floating Dictionary is free software under the [GNU Affero General Public License, version 3](LICENSE), like KOReader itself. You may use, study, change and share it. Whoever passes on a changed version passes on the same freedom, with the source code.
+
+Copyright © 2026 DisastrousPatience83 and the contributors.
+
+- **DisastrousPatience83** created the plugin and wrote it up to version 6.2.4 ([their commits](https://github.com/iamfoz/floating-dictionary.koplugin/commits?author=DisastrousPatience83)).
+- **[FastDict](https://github.com/asxelot/fastdict.koplugin)** by asxelot is the engine for fast lookups: `dictzip.lua`, `engine.lua`, `stardict.lua`, `parity_dump.lua` and their tests, and the part of `main.lua` that connects them with KOReader. It is under the [GNU General Public License, version 3](LICENSES/GPL-3.0.txt), and so are these parts, with the changes made to them here.
+- The highlight styles began as an adaptation of the patch **[KoreaderHighlights](https://github.com/witnesscloser/KoreaderHighlights)** by witnesscloser. That patch was published without a licence (as of December 2026), so the licence above does not cover what is left of it in `highlightstyles.lua`.
