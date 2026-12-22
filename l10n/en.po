@@ -76,9 +76,6 @@ msgstr "Button text: %1"
 msgid "Button text: %1 (currently \"%2\")"
 msgstr "Button text: %1 (currently \"%2\")"
 
-msgid "Buttons"
-msgstr "Buttons"
-
 msgid "Buttons from other plugins"
 msgstr "Buttons from other plugins"
 
@@ -229,14 +226,8 @@ msgstr "Floating Dictionary %1 is available (you have %2)."
 msgid "Floating Dictionary is up to date (%1)."
 msgstr "Floating Dictionary is up to date (%1)."
 
-msgid "Floating Dictionary settings"
-msgstr "Floating Dictionary settings"
-
 msgid "Floating Dictionary updated to %1.\nRestart KOReader to finish."
 msgstr "Floating Dictionary updated to %1.\nRestart KOReader to finish."
-
-msgid "Font"
-msgstr "Font"
 
 msgid "Font size for the word/definition text in every dictionary popup."
 msgstr "Font size for the word/definition text in every dictionary popup."
