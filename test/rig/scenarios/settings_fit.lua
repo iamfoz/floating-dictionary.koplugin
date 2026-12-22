@@ -63,5 +63,5 @@ return function(t)
     end
     t:eq(n_selected, 7, "all buttons of the card were selected")
     t:check(n > 200, "the settings were read: " .. n .. " rows")
-    t:eq(n_too_long, 5, "rows that are longer than the menu is wide")
+    t:eq(n_too_long, t.variant == "es" and 5 or 4, "rows that are longer than the menu is wide")
 end

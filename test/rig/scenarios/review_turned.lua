@@ -13,12 +13,12 @@ return function(t)
         t:wait(1)
     end
 
-    t:check(#t:plugin().review_popup_stack == 1 and t:n_windows() == 2, "the review card is open")
+    t:check(t:plugin().review_card and t:n_windows() == 2, "the review card is open")
     resize(H, W)
     t:shot("turned")
     t:eq(Screen:getWidth(), H, "the screen was turned")
     t:eq(t:n_windows(), 1, "the card is closed")
-    t:eq(#t:plugin().review_popup_stack, 0, "and forgotten")
+    t:eq(t:plugin().review_card, nil, "and forgotten")
 
     t:close_windows()
     t:plugin():scheduleWordReview(false)

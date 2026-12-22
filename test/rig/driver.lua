@@ -564,14 +564,9 @@ end
 function t:action_button(id)
     local card = self:card()
     if card and card.buttons then
-        for i, button in ipairs(card.actions or {}) do
-            if button.id == id then
-                return card.buttons[i]
-            end
-        end
-        return
+        return card.buttons[id]
     end
-    -- up to version 6.2.5
+    -- up to version 6.2.4
     local index, label, n = nil, nil, 0
     for i, action in ipairs(self:plugin():getVisibleActions()) do
         if action.id == id then

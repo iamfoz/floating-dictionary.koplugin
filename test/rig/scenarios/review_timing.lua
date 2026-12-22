@@ -1,4 +1,4 @@
---@settings { ["floatingdictionary_wordreview_on_open"] = true, ["floatingdictionary_wordreview_on_resume"] = true }
+--@settings { ["floatingdictionary_wordreview_on_open"] = true, ["floatingdictionary_wordreview_on_resume"] = true, ["floatingdictionary_wordreview_source_mode"] = "random" }
 -- The review card only comes up over an undisturbed page, or over the file browser, and nothing of ours outlives the book or
 -- a sleep.
 return function(t)
@@ -6,7 +6,7 @@ return function(t)
     local InfoMessage = require("ui/widget/infomessage")
     local plugin = t:plugin()
     local function reviews()
-        return plugin.review_popup_stack and #plugin.review_popup_stack or 0
+        return plugin.review_card and 1 or 0
     end
     t:eq(reviews(), 1, "a review card on opening the book")
     t:shot("open")

@@ -174,6 +174,19 @@ local function isInsideWord(char)
 		or ENDS_SENTENCE[char] or RAISED_DIGITS[char])
 end
 
+--- A text without the punctuation and the spaces at both ends: “The river,” he said. as The river,” he said
+function TextUtil.trimPunctuation(text)
+	local chars = chars_of(text)
+	local first, last = 1, #chars
+	while first <= last and not isInsideWord(chars[first]) do
+		first = first + 1
+	end
+	while last > first and not isInsideWord(chars[last]) do
+		last = last - 1
+	end
+	return table.concat(chars, "", first, last)
+end
+
 --- Finds a word in a sentence, whatever its case. A whole word goes before a part of one: "set" stands at the end of
 -- "The sunset is set.".
 -- @bool only_whole do not take a part of a word
@@ -201,6 +214,11 @@ function TextUtil.splitAt(sentence, word, only_whole)
 		end
 	end
 	if not found then
+		-- Versions up to 6.2.4 saved "don't" also where the book has "don’t".
+		local printed, count = tostring(word):gsub("'", "’")
+		if count > 0 then
+			return TextUtil.splitAt(sentence, printed, only_whole)
+		end
 		return nil
 	end
 	local last = found + #wanted - 1
@@ -209,28 +227,31 @@ end
 
 --- A sentence with a word marked in all its places. A part of a word counts only if the word does not stand there by itself.
 -- @tparam function mark gets the word as it is written there, and returns it with the marks
-function TextUtil.mark(sentence, word, mark)
+-- @tparam[opt] function escape gets the text between these places, and returns it in the form that the marks need
+function TextUtil.mark(sentence, word, mark, escape)
 	local parts, rest = {}, sentence
+	local function addText(text)
+		parts[#parts + 1] = escape and escape(text) or text
+	end
 	local before, found, after = TextUtil.splitAt(sentence, word)
 	while before do
-		parts[#parts + 1] = before .. mark(found)
+		addText(before)
+		parts[#parts + 1] = mark(found)
 		rest = after
 		before, found, after = TextUtil.splitAt(rest, word, true)
 	end
-	return table.concat(parts) .. rest
+	addText(rest)
+	return table.concat(parts)
 end
 
---- A text without the punctuation and the spaces at both ends: “The river,” he said. as The river,” he said
-function TextUtil.trimPunctuation(text)
-	local chars = chars_of(text)
-	local first, last = 1, #chars
-	while first <= last and not isInsideWord(chars[first]) do
-		first = first + 1
+--- Whether a word stands in a text by itself: "bank" does in "Bank (2)", "bank³" and "river bank", not in "banker".
+function TextUtil.hasWord(text, word)
+	local before, _, after = TextUtil.splitAt((tostring(text):gsub("’", "'")), (tostring(word):gsub("’", "'")))
+	if not before then
+		return false
 	end
-	while last > first and not isInsideWord(chars[last]) do
-		last = last - 1
-	end
-	return table.concat(chars, "", first, last)
+	before = chars_of(before)
+	return not isInsideWord(before[#before]) and not isInsideWord(chars_of(after)[1])
 end
 
 --- The sentence that a word stands in, exactly as it is printed.

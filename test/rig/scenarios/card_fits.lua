@@ -43,6 +43,9 @@ return function(t)
         t:eq(pages, 1, case[1] .. ": the whole definition is on the card")
         local last, box = words[#words], t:card().htmlwidget.htmlbox_widget.dimen
         t:check(last and box.y + box.h - (last.y + last.h) < last.h, case[1] .. ": and no empty space below it")
+        local area, painted = t:card().area, t:card().container.dimen
+        t:check(area.x == painted.x and area.y == painted.y and area.w == painted.w and area.h == painted.h,
+            case[1] .. ": the card stands where the small menu takes it to be")
         t:close_card()
     end
 

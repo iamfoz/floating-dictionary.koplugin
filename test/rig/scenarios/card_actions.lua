@@ -1,5 +1,5 @@
 --@settings { ["floatingdictionary_show_external_buttons"] = true }
---@variants highlight wikipedia vocabulary translate search_book other_plugin
+--@variants highlight wikipedia translate search_book other_plugin
 -- Every button of the card works on the word that the card is about, and ends the look-up without a trace: a window or a
 -- selection left behind would make the next tap on the page look the word up again.
 return function(t)
@@ -19,11 +19,6 @@ return function(t)
         text = "Other plugin",
         callback = function(window) done_with = window.word end,
     })
-    local save = t:plugin().addSelectionToWordReview
-    t:plugin().addSelectionToWordReview = function(self, word, ...)
-        done_with = word
-        return save(self, word, ...)
-    end
 
     local function run(word)
         done_with = nil
@@ -33,8 +28,8 @@ return function(t)
             done_with = ui.annotation.annotations[1] and ui.annotation.annotations[1].text
             ui.annotation.annotations = {}
         elseif action == "search_book" then
-            local dialog = t:top()
-            done_with = dialog.getInputText and dialog:getInputText()
+            t:check(t:top() == ui.search.search_dialog, "KOReader's bar of arrows is there")
+            done_with = ui.search.last_search_text
         end
         t:eq(done_with, word, action .. ": is about the card's word")
         for _ = 1, 6 do

@@ -51,7 +51,8 @@ end
 
 --- The buttons that the plugins offer for the entry that the window is about.
 -- is_for_settings: also those that are not for this entry
--- Returns a list of { key =, label =, name = for the settings, is_disabled =, callback = }.
+-- Returns a list of { key =, label =, name = for the settings, is_disabled =, callback = }. With is_transient, the button
+-- belongs to this look-up only, like the answers to a question of Vocabulary Builder, and is not for the reader to choose.
 function PluginButtons.find(window, is_for_settings)
 	local found = {}
 	local is_known = { vocabulary = true } -- the button of Vocabulary Builder that adds a word: "Save" does that
@@ -80,6 +81,7 @@ function PluginButtons.find(window, is_for_settings)
 			add({
 				label = spec.text_func and ask(spec.text_func, window) or spec.text or spec.menu_text or id,
 				is_disabled = is_enabled == false,
+				is_transient = spec.conditional,
 				callback = function()
 					return spec.callback(window)
 				end,
@@ -113,6 +115,7 @@ function PluginButtons.find(window, is_for_settings)
 				add({
 					label = label,
 					is_disabled = is_enabled == false,
+					is_transient = spec.id == "got_it" or spec.id == "forgot",
 					callback = spec.callback,
 				}, nil, spec.id or "text:" .. tostring(label))
 			end

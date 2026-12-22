@@ -9,7 +9,7 @@ return function(t)
     local empty_disk = words.fill_disk()
     words.save("apple")
     t:check(t:find_text("Could not save word for review"), "saving a word: a message says that it failed")
-    t:check(not t:find_text("^Added"), "and none that it worked")
+    t:check(not t:find_text("^Saved ✓$"), "and the button does not say that it worked")
     t:close_windows()
     t:eq(words.listed("^This Book", "river", "apple"), "river+ apple-", "the list shows what is on the disk")
 

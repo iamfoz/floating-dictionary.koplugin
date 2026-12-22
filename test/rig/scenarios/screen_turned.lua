@@ -1,12 +1,11 @@
 -- When a phone or tablet is turned, or the window of a computer gets another size, the card and the small menu close: the
 -- word is somewhere else then, and they may not fit the screen any more.
---@settings { ["floatingdictionary_wordreview_on_open"] = true }
+--@settings { ["floatingdictionary_wordreview_on_open"] = true, ["floatingdictionary_wordreview_source_mode"] = "random" }
 return function(t)
     local ffi = require("ffi")
     local SDL = require("ffi/SDL3")
     pcall(ffi.cdef, "bool SDL_SetWindowSize(struct SDL_Window *window, int w, int h);")
     local Screen = require("device").screen
-    local plugin = t:plugin()
     local function resize(w, h)
         SDL.SDL.SDL_SetWindowSize(SDL.screen, w, h)
         t:wait_for(function() return Screen:getWidth() == w end, 5)
@@ -35,17 +34,17 @@ return function(t)
     t:close_windows()
     t:ui().highlight:clear()
 
-    plugin:scheduleWordReview(false)
+    t:plugin():scheduleWordReview(false)
     t:wait(0.6)
-    t:eq(#plugin.review_popup_stack, 1, "the review card is open")
+    t:check(t:plugin().review_card, "the review card is open")
     resize(W, H)
     t:eq(t:n_windows(), 1, "it is closed, too")
-    t:eq(#plugin.review_popup_stack, 0, "and forgotten")
+    t:check(not t:plugin().review_card, "and forgotten")
 
     t:set("highlight_prompt", "style")
     t:hold(t:word_box("river"))
     t:wait(0.6)
-    t:tap(t:find_text("^Highlight$").box) -- in the small menu
+    t:tap(t:walk(t:small_menu(), function(w) return w.callback and w.text == "Highlight" end).dimen)
     t:wait(0.4)
     resize(H, W)
     t:check(not t:card(), "the card closes while KOReader asks for the style of a highlight")

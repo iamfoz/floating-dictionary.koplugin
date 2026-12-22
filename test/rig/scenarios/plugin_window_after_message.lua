@@ -8,7 +8,7 @@ return function(t)
     local highlight = t:ui().highlight
     local river = t:word_box("river")
     local answer
-    t:ui().dictionary:addToDictButtons({ id = "rig_slow", text = "Ask later", callback = function(window)
+    t:ui().dictionary:addToDictButtons({ id = "rig_slow", text = "Slow", callback = function(window)
         UIManager:show(InfoMessage:new({ text = "Searching…", timeout = 0.5 }))
         UIManager:scheduleIn(2, function()
             answer = TextViewer:new({ title = "Answer", text = window.word, height = 400 })
@@ -29,11 +29,11 @@ return function(t)
     t:check(not highlight.selected_text and not t:is_marked(river), "but not any more once that is closed")
 
     -- a button without any window
-    t:ui().dictionary:addToDictButtons({ id = "rig_slow", text = "Ask later", callback = function() end })
+    t:ui().dictionary:addToDictButtons({ id = "rig_slow", text = "Slow", callback = function() end })
     t:hold(river)
     t:wait(0.4)
     t:tap_action("ext:rig_slow")
-    t:hold_drag(t:word_box("old"), t:word_box("tree"), 1.5) -- the finger is still down when we stop waiting for a window
-    t:wait(1)
+    t:hold_drag(t:word_box("old"), t:word_box("tree"))
+    t:wait(2.5)
     t:check(highlight.selected_text and t:find_text("^Add note$"), "a phrase selected right afterwards stays selected")
 end

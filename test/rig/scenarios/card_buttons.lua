@@ -14,14 +14,15 @@ return function(t)
         end
         return table.concat(texts, " ")
     end
-    local function tabs()
+    local function widgets(actions)
         local found = {}
-        for _, tab in ipairs(t:card().kindle_tabs or {}) do
-            found[#found + 1] = t:walk(t:card(), function(w)
-                return w.max_width and w.face and (w.text == tab.label or tab.short_label and w.text == tab.short_label)
-            end)
+        for i, action in ipairs(actions or {}) do
+            found[i] = t:card().buttons[action.id]
         end
         return found
+    end
+    local function tabs()
+        return widgets(t:card().kindle_tabs)
     end
     local function open(name)
         t:hold(t:word_box("river"))
@@ -32,7 +33,7 @@ return function(t)
         t:check(inside.x >= 0 and inside.x + inside.w <= Screen:getWidth(), name .. ": the card is as wide as the screen at most")
         t:check(card.htmlwidget.dimen.x < Screen:getWidth() * 0.1, name .. ": the definition begins at the left")
         local all = tabs()
-        for _, button in ipairs(card.buttons) do
+        for _, button in ipairs(widgets(card.actions)) do
             all[#all + 1] = button
         end
         for _, button in ipairs(all) do
@@ -42,7 +43,7 @@ return function(t)
             t:check(util.fixUtf8(label, "?") == label, name .. ": '" .. label .. "' has whole letters")
             seen[label] = true
         end
-        local result = labels(card.buttons)
+        local result = labels(widgets(card.actions))
         t:log(name, result, "/", labels(tabs()))
         return result, labels(tabs())
     end
@@ -67,7 +68,6 @@ return function(t)
     for _, name in ipairs({ "Übersetzen", "日本語辞書", "A button with a rather long name" }) do
         t:ui().dictionary:addToDictButtons({ id = "rig_" .. name, text = name, callback = function() end })
     end
-    t:plugin()._ext_actions = nil -- the list of them: other plugins add theirs when KOReader starts
     row, tab_row = open("others")
     t:check((row .. tab_row):find("Übersetzen", 1, true), "a button of another plugin has its whole name")
     if t.variant ~= "kindle" then
@@ -89,6 +89,15 @@ return function(t)
         t:close_card()
     end
     t:set("floatingdictionary_popup_font_size", 20)
+    if kindle and Screen:getWidth() > 1000 then -- the tabs get smaller until all of them can be read whole
+        t:set("floatingdictionary_action_custom_labels", { highlight = "Mark this", search_book = "Search book", vocabulary = "Save word",
+            translate = "Translate it", ["ext:rig_A button with a rather long name"] = "Pronounce" })
+        open("own_names_whole")
+        for _, tab in ipairs(tabs()) do
+            t:check(not (tab[1].isTruncated and tab[1]:isTruncated()), "'" .. tab.text .. "' is whole")
+        end
+        t:close_card()
+    end
     t:set("floatingdictionary_action_custom_labels", { translate = "Übersetze" })
     t:set("floatingdictionary_action_custom_icons", { highlight = "CAJA.svg" })
     row, tab_row = open("own_icon")
@@ -100,6 +109,29 @@ return function(t)
     end
     t:check((row .. tab_row):find("Übersetze", 1, true), "and so is a name")
     t:close_card()
+
+    t:set("floatingdictionary_action_custom_icons", { vocabulary = "CAJA.svg" })
+    row, tab_row = open("own_icon_saved")
+    t:check(not (row .. tab_row):find("✓", 1, true), "an icon for Save")
+    if kindle then
+        t:tap(t:walk(t:card(), function(w) return w.icon_file and w.icon_file:find("CAJA.svg", 1, true) end).dimen)
+    else
+        t:tap_action("vocabulary")
+    end
+    t:wait(0.3)
+    t:check(t:find_text("^✓$"), "gives way to a tick when the word is saved")
+    t:shot("own_icon_saved_ticked")
+    t:close_card()
+    t:set("floatingdictionary_action_custom_icons", {})
+
+    -- or one that is only put into the folder "icons" of the plugin, under the name of its button
+    local folder = t:plugin().path .. "/icons"
+    require("libs/libkoreader-lfs").mkdir(folder)
+    require("ffi/util").copyFile(t:plugin().path .. "/floatingdictionary-images/CAJA.svg", folder .. "/wikipedia.svg")
+    open("named_icon")
+    t:check(t:walk(t:card(), function(w) return w.icon_file == folder .. "/wikipedia.svg" end), "an icon with the name of its button")
+    t:close_card()
+    os.remove(folder .. "/wikipedia.svg")
 
     -- a tap reaches the button that it lands on
     t:set("floatingdictionary_action_custom_labels", {})

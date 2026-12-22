@@ -9,7 +9,6 @@ local UIManager = require("ui/uimanager")
 
 return function(t)
     local W, H = Screen:getWidth(), Screen:getHeight()
-    local margin = Screen:scaleBySize(10) -- that it keeps to the edges of the screen
     if t.variant == "screen_edge" then
         t:set("floatingdictionary_popup_position_mode", "screen_edge")
     elseif t.variant == "mirrored" then
@@ -48,14 +47,14 @@ return function(t)
         -- the highest strip that the word and the window leave
         local top, bottom = math.min(window.y, word.box.y), math.max(window.y + window.h, word.box.y + word.box.h)
         local between = math.max(window.y - word.box.y - word.box.h, word.box.y - window.y - window.h)
-        local room = math.max(top - margin, H - bottom - margin, between)
+        local room = math.max(top - menu.margin, H - bottom - menu.margin, between)
         t:check(room < area.h or area:notIntersectWith(window), name .. ": nor the window with the definition, as there is room")
         if room >= area.h then
             t:check(math.abs(area.x + area.w / 2 - word.box.x - word.box.w / 2) < math.max(area.w, word.box.w), name .. ": it is above or below the word")
         end
         if t:card() then
             local expected = t:card().area
-            t:check(expected and expected.x == window.x and expected.y == window.y and expected.w == window.w and expected.h == window.h,
+            t:check(expected.x == window.x and expected.y == window.y and expected.w == window.w and expected.h == window.h,
                 name .. ": the card is where the menu took it to be")
         end
         t:close_windows()

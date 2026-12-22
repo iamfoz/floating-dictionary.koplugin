@@ -1,19 +1,22 @@
 --@runs 2
 --@settings { ["floatingdictionary_wordreview_on_open"] = true, ["floatingdictionary_wordreview_on_resume"] = true }
---@settings { ["floatingdictionary_wordreview_source_mode"] = "saved" }
--- When the review card comes, and when it does not.
+-- When the review card comes, with the settings as they are after installing the plugin, and when it does not.
 return function(t)
+    local function draw()
+        return tostring(math.random())
+    end
     local function review()
-        local cards = t:plugin().review_popup_stack
-        return cards ~= nil and #cards > 0
+        return t:plugin().review_card ~= nil
     end
 
     if t.run == 1 then
+        t:set("rig_first_number", draw())
         t:check(not review(), "nothing was saved, so there is nothing to review")
         t:load("words")(t).save("river")
         t:close_windows()
         return
     end
+    t:check(draw() ~= t:get("rig_first_number"), "KOReader starts with other random numbers every time")
     t:check(review(), "a saved word comes when the book is opened")
     t:close_windows()
 
@@ -23,7 +26,6 @@ return function(t)
     t:wait_for(function() return t:ui() and t:ui() ~= before and t:ui().document end)
     t:wait(1)
     t:check(t:ui() ~= before and not review(), "but not when KOReader reloads it")
-    t:close_windows()
     t:broadcast("Suspend")
     t:broadcast("Resume")
     t:wait(1.2)

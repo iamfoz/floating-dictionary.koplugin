@@ -22,7 +22,7 @@ return function(t)
             t:broadcast("Suspend")
             t:broadcast("Resume")
             t:wait(1.3)
-            n = n + #(t:plugin().review_popup_stack or {})
+            n = n + (t:plugin().review_card and 1 or 0)
             t:close_windows()
         end
         return n

@@ -34,20 +34,14 @@ msgstr "Acerca de"
 msgid "Add Note"
 msgstr "Añadir nota"
 
-msgid "Added \"%1\" to Vocabulary Builder."
-msgstr "«%1» añadida a Vocabulary Builder."
-
 msgid "Added \"%1\" to Vocabulary Builder. Word Review could not save it."
 msgstr "«%1» añadida a Vocabulary Builder. No se pudo guardar en Repaso de palabras."
 
-msgid "Added \"%1\" to Word Review and Vocabulary Builder."
-msgstr "«%1» añadida a Repaso de palabras y a Vocabulary Builder."
-
-msgid "Added \"%1\" to Word Review."
-msgstr "Se añadió \"%1\" a Repaso de palabras."
-
 msgid "All (%1)"
 msgstr "Todos (%1)"
+
+msgid "All dictionaries are switched off."
+msgstr "Todos los diccionarios están desactivados."
 
 msgid "Appearance"
 msgstr "Apariencia"
@@ -91,11 +85,17 @@ msgstr "Altura de la tarjeta"
 msgid "Card height: %1 % of screen"
 msgstr "Altura: %1 % de pantalla"
 
+msgid "Change the word…"
+msgstr "Cambiar la palabra…"
+
 msgid "Check for updates"
 msgstr "Buscar actualizaciones"
 
 msgid "Checking for updates…"
 msgstr "Buscando actualizaciones…"
+
+msgid "Choose dictionaries"
+msgstr "Elegir diccionarios"
 
 msgid "Choose up to %1 buttons for the small selection menu, and set their order."
 msgstr "Elige hasta %1 botones para el menú pequeño de selección y define su orden."
@@ -166,6 +166,9 @@ msgstr "Consulta"
 msgid "Dictionary order"
 msgstr "Orden de diccionarios"
 
+msgid "Do you remember what it means?"
+msgstr "¿Recuerdas qué significa?"
+
 msgid "Dotted"
 msgstr "Punteado"
 
@@ -174,6 +177,9 @@ msgstr "Subrayado punteado"
 
 msgid "Double underline"
 msgstr "Subrayado doble"
+
+msgid "Download dictionaries"
+msgstr "Descargar diccionarios"
 
 msgid "Downloading Floating Dictionary %1…"
 msgstr "Descargando Diccionario Flotante %1…"
@@ -262,6 +268,9 @@ msgstr "Intensidad con la que se dibuja este estilo, de 0 (muy claro) a 1 (sóli
 msgid "Installing…"
 msgstr "Instalando…"
 
+msgid "It stays on your list, as it was before."
+msgstr "Sigue en tu lista, como antes."
+
 msgid "KOReader's own search (sdcv) still answers for: %1"
 msgstr "La búsqueda propia de KOReader (sdcv) sigue respondiendo por: %1"
 
@@ -288,6 +297,9 @@ msgstr "Marcar como dominada"
 
 msgid "Mastered (%1)"
 msgstr "Dominadas (%1)"
+
+msgid "Mastered ✓"
+msgstr "Dominada ✓"
 
 msgid "Maximum of %1 buttons. Remove one first."
 msgstr "Máximo de %1 botones. Elimina uno primero."
@@ -334,6 +346,12 @@ msgstr "Sin definición."
 msgid "No dictionaries found. Install or enable a dictionary first."
 msgstr "Instale o active un diccionario."
 
+msgid "No dictionary is installed yet. KOReader can download free ones for many languages."
+msgstr "Todavía no hay ningún diccionario instalado. KOReader puede descargar diccionarios gratuitos para muchos idiomas."
+
+msgid "No entry for “%1”. Similar word:"
+msgstr "No hay entrada para «%1». Palabra parecida:"
+
 msgid "No other dictionary plugins detected."
 msgstr "No se han detectado otros complementos de diccionario."
 
@@ -378,6 +396,9 @@ msgstr "Solo palabras aleatorias"
 
 msgid "Only saved words"
 msgstr "Solo palabras guardadas"
+
+msgid "Open in KOReader's window"
+msgstr "Abrir en la ventana de KOReader"
 
 msgid "Other plugins"
 msgstr "Otros complementos"
@@ -460,6 +481,9 @@ msgstr "Destino al guardar: %1"
 msgid "Save for review"
 msgstr "Guardar para repaso"
 
+msgid "Saved ✓"
+msgstr "Guardada ✓"
+
 msgid "Screen edge"
 msgstr "Borde de la pantalla"
 
@@ -483,6 +507,9 @@ msgstr "Aplicar"
 
 msgid "Show buttons from other plugins"
 msgstr "Mostrar botones de otros complementos"
+
+msgid "Show meaning"
+msgstr "Mostrar significado"
 
 msgid "Show review word when opening a book"
 msgstr "Mostrar palabra al abrir un libro"
@@ -618,6 +645,9 @@ msgstr "Versión %1 compilación %2"
 
 msgid "Version %1 is installed and starts with KOReader's next restart."
 msgstr "La versión %1 está instalada y se usará cuando reinicies KOReader."
+
+msgid "Vocabulary Builder keeps the word until you delete it there."
+msgstr "Vocabulary Builder la conserva hasta que la borres allí."
 
 msgid "Vocabulary Builder only"
 msgstr "Solo Vocabulary Builder"

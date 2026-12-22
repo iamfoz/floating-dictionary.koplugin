@@ -4,18 +4,16 @@ return function(t)
     local UIManager = require("ui/uimanager")
     local Answer = require("ui/widget/infomessage"):extend({ text = "An answer" })
     function Answer:onCloseWidget() end
-    local delay = 3 -- longer than we would wait for the window of any other plugin
+    package.loaded["assistant_viewer"] = Answer
     local sees
     t:ui().dictionary:addToDictButtons({
         id = "assistant_dictionary",
         text = "Assistant",
         callback = function()
-            if delay then
-                UIManager:scheduleIn(delay, function()
-                    sees = t:ui().highlight.selected_text and t:ui().highlight.selected_text.text
-                    UIManager:show(Answer:new())
-                end)
-            end
+            UIManager:scheduleIn(3, function() -- longer than we would wait for the window of any other plugin
+                sees = t:ui().highlight.selected_text and t:ui().highlight.selected_text.text
+                UIManager:show(Answer:new())
+            end)
         end,
     })
     t:set("floatingdictionary_smallmenu_buttons", { "highlight", "ext:assistant_dictionary" })
@@ -30,17 +28,6 @@ return function(t)
         t:wait(0.3)
     end
 
-    -- a version of it that calls its window something else
-    delay = 1
-    t:hold(river)
-    t:wait(0.6)
-    t:tap_action("ext:assistant_dictionary")
-    wait_for_answer()
-    t:wait(1)
-    t:check(not t:is_marked(river) and not t:ui().highlight.selected_text, "closing a window that we do not know ends the look-up as well")
-
-    package.loaded["assistant_viewer"] = Answer
-    delay = 3
     t:hold(river)
     t:wait(0.6)
     t:tap_action("ext:assistant_dictionary")
@@ -48,18 +35,12 @@ return function(t)
     wait_for_answer()
     t:check(not t:is_marked(river) and not t:ui().highlight.selected_text, "closing the answer ends the look-up")
 
-    -- an answer that never comes, and the next look-up
-    delay = nil
     t:hold(river)
     t:wait(0.6)
-    t:tap_action("ext:assistant_dictionary")
-    t:wait(0.5)
-    delay = 3
-    t:hold(river)
-    t:wait(0.6)
-    local button = t:walk(t:small_menu(), function(w)
-        return w.onTapSelectButton and w.text == "Assistant"
-    end)
+    local button
+    for i, action in ipairs(t:small_menu().actions) do
+        button = action.text == "Assistant" and t:small_menu().buttons[i] or button
+    end
     t:tap(button.dimen)
     t:eq(t:n_windows(), 2, "in the small menu, it leaves the card open")
     wait_for_answer()

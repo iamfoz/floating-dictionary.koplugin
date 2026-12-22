@@ -10,8 +10,6 @@ return function(t)
         self:showDict(word, { { dict = "Wikipedia EN", word = word, definition = ("A short article. "):rep(12), lang = "en" } }, word_boxes, nil, when_closed)
         return true
     end
-    t:event("SetZoomMode", "page") -- the text no longer begins at the top of the screen
-    t:wait(0.5)
     local river = t:word_box("river", 2)
     local function check(name)
         t:shot(name)
@@ -31,7 +29,7 @@ return function(t)
     t:set("floatingdictionary_smallmenu_buttons", { "wikipedia" })
     t:hold(river)
     t:wait(0.4)
-    t:tap_text("^Wiki$")
+    t:tap(t:small_menu().buttons[1].dimen)
     t:wait(0.5)
     check("from the small menu")
 end

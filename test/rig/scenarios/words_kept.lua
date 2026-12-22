@@ -8,7 +8,7 @@ return function(t)
     if t.run == 1 then
         G_reader_settings:saveSetting("document_metadata_folder", t.variant)
         words.save("river")
-        t:check(t:find_text("Added \"river\" to Word Review"), "the message says that the word was added")
+        t:check(t:find_text("^Saved ✓$"), "the button says that the word is saved")
         t:close_windows()
         G_reader_settings:saveSetting("document_metadata_folder", t.variant == "doc" and "hash" or "doc")
         words.save("apple")

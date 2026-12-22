@@ -15,6 +15,7 @@ end)
 T.add("cardhtml: each line of a text with Hebrew or Arabic has its own direction", function()
     local line = '<div class="floatingdictionary-text" dir="auto">%s</div>'
     T.eq(CardHtml.fromText("נהר (river)\n\n  نهر"), line:format("נהר (river)") .. line:format("&#160;") .. line:format("  نهر"))
+    T.eq(CardHtml.fromSentence("הנהר זרם", "זרם"), line:format("הנהר <b>זרם</b>"))
     for _, text in ipairs({ "río", "река", "ποταμός", "แม่น้ำ", "川" }) do
         T.eq(CardHtml.fromText(text), '<div class="floatingdictionary-text">' .. text .. "</div>", "all others stay in one piece")
     end
@@ -70,4 +71,13 @@ T.add("cardhtml: justified lines and the Kindle look", function()
     T.eq(has({}, "text-align: justify"), false)
     T.eq(has({ style_id = "kindle" }, "font-style: italic"), true)
     T.eq(has({ style_id = "kobo" }, "font-style: italic"), false)
+end)
+
+T.add("cardhtml: a sentence with its word in bold", function()
+    T.eq(CardHtml.fromSentence("Rivers & <seas>.", "rivers"),
+        '<div class="floatingdictionary-text"><b>Rivers</b> &amp; &lt;seas&gt;.</div>', "the word as it is printed")
+    T.eq(CardHtml.fromSentence("The amp & the <amp>.", "amp"),
+        '<div class="floatingdictionary-text">The <b>amp</b> &amp; the &lt;<b>amp</b>&gt;.</div>', "in all its places")
+    T.eq(CardHtml.fromSentence("Nothing here.", "river"),
+        '<div class="floatingdictionary-text">Nothing here.</div>', "a sentence without it")
 end)

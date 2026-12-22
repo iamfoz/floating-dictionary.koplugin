@@ -92,12 +92,29 @@ T.add("textutil: a word is marked in all its places", function()
     T.eq(mark("Two rivers and more rivers.", "river"), "Two [river]s and more rivers.", "a part of a word only once")
     T.eq(mark("The river ran.", "stream"), "The river ran.", "a word that is not there")
     T.eq(mark("The river ran.", ""), "The river ran.", "no word")
+    T.eq(mark("I don’t, and you don't.", "don't"), "I don’t, and you [don't].", "as it was saved")
+    T.eq(mark("I don’t, and you don’t.", "don't"), "I [don’t], and you [don’t].", "or as it is printed")
 end)
 
 T.add("textutil: the order of words with accents", function()
     local words = { "zebra", "éxito", "fox", "dog", "niño", "œuvre", "nube", "река", "łódź", "exit", "lord" }
     table.sort(words, function(a, b) return TextUtil.sortKey(a) < TextUtil.sortKey(b) end)
     T.eq(table.concat(words, " "), "dog exit éxito fox łódź lord niño nube œuvre zebra река", "alphabetical")
+end)
+
+T.add("textutil: a word saved with a straight apostrophe", function()
+    T.eq(table.concat({ TextUtil.splitAt("I don’t know.", "don't") }, "|"), "I |don’t| know.")
+    T.eq(TextUtil.splitAt("I do not know.", "don't"), nil)
+end)
+
+T.add("textutil: a word that stands by itself in a headword", function()
+    for _, pair in ipairs({ { "river", "river" }, { "Bank (2)", "bank" }, { "bank²", "bank" }, { "river bank", "river" },
+        { "don’t", "don't" }, { "el río, los ríos", "río" }, { "(to) go", "go" } }) do
+        assert(TextUtil.hasWord(pair[1], pair[2]), pair[1] .. " / " .. pair[2])
+    end
+    for _, pair in ipairs({ { "banker", "bank" }, { "river", "rivers" }, { "niño", "niñ" }, { "river", "" }, { "", "river" } }) do
+        assert(not TextUtil.hasWord(pair[1], pair[2]), pair[1] .. " / " .. pair[2])
+    end
 end)
 
 T.add("textutil: the marks around a word go, those inside it stay", function()

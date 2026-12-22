@@ -1,13 +1,17 @@
---@settings { ["floatingdictionary_wordreview_on_open"] = true }
+--@settings { ["floatingdictionary_wordreview_on_resume"] = true }
 -- A long-press on another word replaces whatever the plugin has open with the new lookup.
 return function(t)
     local plugin = t:plugin()
     local river, apple = t:word_box("river"), t:word_box("apple")
-    t:check(plugin.review_popup_stack and #plugin.review_popup_stack == 1, "the review card is open")
+    t:load("words")(t).save("light")
+    t:broadcast("Suspend")
+    t:broadcast("Resume")
+    t:wait(1.2)
+    t:check(plugin.review_card ~= nil, "the review card is open")
     t:hold(river)
     t:wait(0.6)
     t:eq(t:card_word(), "river", "over the review card: the word is looked up")
-    t:eq(#plugin.review_popup_stack, 0, "the review card is gone")
+    t:eq(plugin.review_card, nil, "the review card is gone")
     t:eq(t:n_windows(), 3, "book, card and small menu")
 
     t:hold(apple)

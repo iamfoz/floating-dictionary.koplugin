@@ -1,27 +1,29 @@
---@variants search wikipedia larger keys card
---@settings { ["floatingdictionary_enabled"] = os.getenv("FD_VARIANT") == "card" }
+--@variants search wikipedia larger keys
+--@settings { ["floatingdictionary_enabled"] = os.getenv("FD_VARIANT") == "larger" }
 --@settings { ["floatingdictionary_smallmenu_buttons"] = { "highlight", "search_book", "wikipedia" } }
--- The card is switched off, and KOReader's own dictionary window is open beside our small menu. The buttons of the menu,
--- KOReader's gestures and the keys do what the reader expects of them.
+-- KOReader's own dictionary window is open, because the card is switched off or because the reader wanted to see the entry
+-- there. Our small menu beside it, KOReader's gestures and the keys do what the reader expects of them.
 return function(t)
     local ui = t:ui()
     local windows = require("ui/widget/dictquicklookup").window_list
-    local dog = t:word_box("dog")
-    local function press(label)
-        t:tap(t:walk(t:small_menu(), function(w) return w.callback and w.text == label end).dimen)
-        t:wait(0.6)
+    local function press(id)
+        for i, action in ipairs(t:small_menu().actions) do
+            if action.id == id then
+                t:tap(t:small_menu().buttons[i].dimen)
+                return t:wait(0.6)
+            end
+        end
+        t:check(false, "the small menu has no button for " .. id)
     end
 
+    local dog = t:word_box("dog")
     t:hold(dog)
     t:wait(0.8)
-    if t.variant == "search" or t.variant == "card" then
-        press("Search")
-        t:check(t:top().getInputText and t:top():getInputText() == "dog", "KOReader asks what to search for")
-        t:check(#windows == 0 and not t:card() and t:n_windows() == 2, "the dictionary makes room for the places that are found")
-        t:tap_text("^▷$")
-        t:wait(1)
+    if t.variant == "search" then
+        press("search_book")
+        t:wait(0.6)
         t:shot("found")
-        t:check(t:is_marked(dog) and t:top() == ui.search.search_dialog and t:n_windows() == 2, "where the reader can see them")
+        t:check(t:top() == ui.search.search_dialog and #windows == 0 and t:is_marked(dog), "the window makes room for the places that were found")
         t:key("Back")
         t:wait(0.5)
         t:check(t:n_windows() == 1 and not ui.highlight.selected_text and not ui.highlight.hold_pos, "nothing is left open or selected")
@@ -33,7 +35,7 @@ return function(t)
             return true
         end
         local window = windows[1]
-        press("Wiki")
+        press("wikipedia")
         t:check(t:top().is_wiki, "the article is open")
         t:top():onClose()
         t:wait(1)
@@ -43,17 +45,7 @@ return function(t)
         t:wait(1)
         t:eq(#ui.annotation.annotations, 1, "and its button still highlights the word")
 
-    elseif t.variant == "larger" then
-        t:key("Back")
-        t:check(not t:small_menu() and t:top() == windows[1], "Back closes the menu, not the window")
-        local height = windows[1].height
-        t:event("SetTemporaryLargeWindowMode") -- two fingers that spread
-        t:wait(0.6)
-        t:shot("larger")
-        t:check(#windows == 1 and windows[1].height > height, "the window gets larger")
-        t:check(not t:small_menu(), "and the menu does not come back")
-
-    else
+    elseif t.variant == "keys" then
         local window = windows[1]
         t:check(t:small_menu() and window.dict_index == 1, "the small menu stands beside the first entry")
         t:key("RPgFwd")
@@ -69,5 +61,17 @@ return function(t)
         t:wait(0.8)
         t:key("Back", "Shift")
         t:eq(t:n_windows(), 1, "together with Shift, it closes both at once")
+
+    else
+        t:tap(t:card().heading.dimen)
+        t:wait(0.4)
+        t:tap_text("^Open in KOReader's window$")
+        t:wait(0.6)
+        t:check(#windows == 1 and not t:card(), "KOReader's window is open")
+        local height = windows[1].height
+        t:event("SetTemporaryLargeWindowMode") -- two fingers that spread
+        t:wait(0.6)
+        t:shot("larger")
+        t:check(#windows == 1 and windows[1].height > height and not t:card(), "it gets larger, and the card does not come back")
     end
 end

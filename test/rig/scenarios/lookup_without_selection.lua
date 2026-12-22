@@ -1,4 +1,4 @@
---@variants typed typed_card_off footnote footnote_card_off window_card_off nothing_to_do
+--@variants typed typed_card_off footnote footnote_card_off window_card_off changed nothing_to_do
 --@settings { ["floatingdictionary_enabled"] = not os.getenv("FD_VARIANT"):find("card_off") }
 --@settings { ["floatingdictionary_smallmenu_buttons"] = os.getenv("FD_VARIANT") == "nothing_to_do" and { "highlight", "sm_add_note" } or nil }
 -- A word that is typed, or picked in a footnote or in KOReader's own window, is not selected in the book: there is nothing to
@@ -47,6 +47,21 @@ return function(t)
         t:tap(536, 60)
         t:wait(0.4)
         t:eq(t:n_windows(), 1, "a tap outside closes everything")
+
+    elseif t.variant == "changed" then -- "Change the word…" in the card's menu: another step for the word in the book
+        dictionary:onLookupWord("rivre", true)
+        t:wait(1)
+        t:check(t:small_menu(), "a typed word has the small menu")
+        t:plugin():changeWord("rivre")
+        t:wait(0.3)
+        dictionary.dictionary_lookup_dialog:setInputText("river")
+        t:tap_text("^" .. require("gettext")("Search dictionary") .. "$")
+        t:wait(0.8)
+        t:check(t:card_word() == "river" and not t:small_menu(), "the next step has none")
+        t:plugin():goBackTo(1)
+        t:wait(0.5)
+        t:check(t:small_menu(), "back at the first word it is there again")
+        t:check(button("Highlight").disabled and not button("Save").disabled, "as before")
 
     elseif t.variant:find("footnote") then
         require("ui/uimanager"):show(require("ui/widget/footnotewidget"):new{ -- as ReaderLink does

@@ -1,6 +1,6 @@
---@variants phrases capitals numbered no_entry
---@settings { ["default_highlight_action"] = "dictionary", ["floatingdictionary_smallmenu_buttons"] = { "vocabulary" } }
---@settings { ["floatingdictionary_save_destination"] = "word_review", ["floatingdictionary_wordreview_on_resume"] = true }
+--@variants phrases capitals dictionaries numbered no_entry
+--@settings { ["floatingdictionary_small_menu_enabled"] = false, ["floatingdictionary_save_destination"] = "word_review" }
+--@settings { ["floatingdictionary_wordreview_on_resume"] = true, ["default_highlight_action"] = "dictionary" }
 -- Words are saved as they are spelt: phrases with their apostrophes and dashes, "Weg" (way) apart from "weg" (gone), and
 -- "light" without the number that some dictionaries give to words that are spelt alike. The review finds them again.
 return function(t)
@@ -13,68 +13,90 @@ return function(t)
         table.sort(list)
         return table.concat(list, " | ")
     end
-    -- from is a word on the page, or the first one of several
-    local function save(from, to, in_small_menu)
+    local function save(from, to)
         local first, last = t:word_box(from), t:word_box(to or from)
         t:hold_drag(first, { x = last.x + last.w - 3, y = last.y + last.h / 2 })
-        t:wait(0.8)
-        t:shot("save_" .. from)
-        if in_small_menu then
-            t:tap_text("^Save$")
-        else
-            t:tap_action("vocabulary")
-        end
-        t:wait(0.4)
+        t:wait(0.6)
+        t:tap_action("vocabulary")
+        t:wait(0.3)
         t:close_windows()
-        t:ui().highlight:clear()
     end
-    -- the word on the card that comes up when the device wakes up
+    -- the word of the entry that the review card has for a saved word, when the device wakes up
     local function review()
         t:broadcast("Suspend")
         t:broadcast("Resume")
-        local card
-        t:wait_for(function()
-            local cards = t:plugin().review_popup_stack or {}
-            card = cards[#cards]
-            return card
-        end)
+        t:wait_for(function() return t:card() end)
+        t:tap_text("^Show meaning$")
+        t:wait(0.3)
         t:shot("review")
-        return card and card.word
+        return t:card_word()
     end
 
-    if t.variant == "phrases" then
-        words.open_book({ "Tom told the boys that he couldn’t care less about them.", "He saw the river—which was high—again.",
-            "The (deep) “river”, he said." })
-        save("that", "less")
-        save("saw", "was", true)
-        save("deep", "said")
-        t:eq(saved(), "deep) “river”, he said | saw the river—which was | that he couldn’t care less", "as printed")
-
-    elseif t.variant == "capitals" then
-        t:write_dictionary("more", "bookname=Rig More", { { "Weg", "Weg, der: way, path." }, { "weg", "weg: gone, away." } })
-        t:reload_dictionaries()
-        words.open_book({ "Der Weg war lang und steil.", "Das Geld war weg." })
-        save("Weg")
-        save("weg", nil, true)
-        t:eq(saved(), "Weg | weg", "two words")
-
-    elseif t.variant == "numbered" then
+    if t.variant == "numbered" then
         t:write_dictionary("numbers", "bookname=0 Numbers", { { "light(1)", "not dark" }, { "light(2)", "not heavy" } },
             { { "light", 1 }, { "light", 2 } })
         t:reload_dictionaries()
         t:set("floatingdictionary_dictionary_order", { "0 Numbers", "Rig English" })
         save("light")
         t:eq(saved(), "light", "the word itself is saved")
-        save("light", nil, true)
-        t:eq(saved(), "light", "from the small menu, too")
         t:eq(review(), "light(1)", "the review finds its entries")
-
-    else
+        return
+    elseif t.variant == "no_entry" then
         words.open_book({ "Tom told the boys that he couldn’t care less about them." })
         save("couldn", "t")
         t:eq(saved(), "couldn’t", "a word that is in no dictionary, as printed")
         t:write_dictionary("more", "bookname=Rig More", { { "couldn't", "couldn't: could not" } })
         t:reload_dictionaries()
         t:eq(review(), "couldn't", "the review finds it in a dictionary that is installed later")
+        return
     end
+
+    if t.variant == "phrases" then
+        words.open_book({ "Tom told the boys that he couldn’t care less about them.", "He saw the river—which was high—again." })
+        save("that", "less")
+        save("saw", "was")
+        t:eq(saved(), "saw the river—which was | that he couldn’t care less", "as printed")
+        return
+    end
+
+    t:write_dictionary("more", "bookname=Rig More", {
+        { "Dog", "Dog: an animal." }, { "Weg", "Weg, der: way, path." }, { "weg", "weg: gone, away." },
+    })
+    t:reload_dictionaries()
+    if t.variant == "capitals" then
+        words.open_book({ "Der Weg war lang und steil.", "Das Geld war weg." })
+        for _, word in ipairs({ "Weg", "weg" }) do
+            t:hold(t:word_box(word))
+            t:wait(0.6)
+            t:check(t:card_word() == word and t:find_text("^Save$"), "the card is about " .. word .. ", which is not saved yet")
+            t:tap_action("vocabulary")
+            t:close_windows()
+        end
+        t:eq(saved(), "Weg | weg", "two words")
+        return
+    end
+
+    -- One dictionary writes its headwords with a capital: what the button says is about the word that it saves.
+    t:set("floatingdictionary_dictionary_order", { "Rig English", "Rig More" })
+    local function check(where, wanted)
+        t:wait(0.4)
+        t:eq(saved(), wanted, where .. ": the words that are saved")
+        t:eq(t:find_text("^Saved ✓$") ~= nil, (" | " .. wanted .. " | "):find(" | " .. t:card_word() .. " | ", 1, true) ~= nil,
+            where .. ": the button tells the truth about " .. t:card_word())
+    end
+    t:hold(t:word_box("dog"))
+    t:wait(0.6)
+    t:tap_action("vocabulary")
+    check("saved at the first entry", "dog")
+    t:tap_action("nav_next")
+    check("the second entry", "dog")
+    t:tap_action("vocabulary")
+    check("saved there, too", "Dog | dog")
+    t:tap_action("nav_prev")
+    t:tap_action("vocabulary")
+    check("taken back at the first one", "Dog")
+    t:tap_action("nav_next")
+    check("the second one after that", "Dog")
+    t:tap_action("vocabulary")
+    check("taken back there", "")
 end

@@ -34,20 +34,14 @@ msgstr "Sobre"
 msgid "Add Note"
 msgstr "Adicionar nota"
 
-msgid "Added \"%1\" to Vocabulary Builder."
-msgstr "\"%1\" adicionada ao Vocabulary Builder."
-
 msgid "Added \"%1\" to Vocabulary Builder. Word Review could not save it."
 msgstr "\"%1\" adicionada ao Vocabulary Builder. Não foi possível salvá-la na Revisão de Palavras."
 
-msgid "Added \"%1\" to Word Review and Vocabulary Builder."
-msgstr "\"%1\" adicionada à Revisão de Palavras e ao Vocabulary Builder."
-
-msgid "Added \"%1\" to Word Review."
-msgstr "Adicionada \"%1\" à Revisão de Palavras."
-
 msgid "All (%1)"
 msgstr "Todas (%1)"
+
+msgid "All dictionaries are switched off."
+msgstr "Todos os dicionários estão desativados."
 
 msgid "Appearance"
 msgstr "Aparência"
@@ -91,11 +85,17 @@ msgstr "Altura do cartão"
 msgid "Card height: %1 % of screen"
 msgstr "Altura do cartão: %1 % da tela"
 
+msgid "Change the word…"
+msgstr "Alterar a palavra…"
+
 msgid "Check for updates"
 msgstr "Verificar atualizações"
 
 msgid "Checking for updates…"
 msgstr "Verificando atualizações…"
+
+msgid "Choose dictionaries"
+msgstr "Escolher dicionários"
 
 msgid "Choose up to %1 buttons for the small selection menu, and set their order."
 msgstr "Escolha até %1 botões para o menu de seleção pequeno e defina a ordem deles."
@@ -166,6 +166,9 @@ msgstr "Consulta no dicionário"
 msgid "Dictionary order"
 msgstr "Ordem dos dicionários"
 
+msgid "Do you remember what it means?"
+msgstr "Você lembra o que significa?"
+
 msgid "Dotted"
 msgstr "Pontilhado"
 
@@ -174,6 +177,9 @@ msgstr "Sublinhado pontilhado"
 
 msgid "Double underline"
 msgstr "Sublinhado duplo"
+
+msgid "Download dictionaries"
+msgstr "Baixar dicionários"
 
 msgid "Downloading Floating Dictionary %1…"
 msgstr "Baixando o Dicionário Flutuante %1…"
@@ -262,6 +268,9 @@ msgstr "Intensidade com que este estilo é desenhado, de 0 (muito claro) a 1 (s�
 msgid "Installing…"
 msgstr "Instalando…"
 
+msgid "It stays on your list, as it was before."
+msgstr "Continua na sua lista, como antes."
+
 msgid "KOReader's own search (sdcv) still answers for: %1"
 msgstr "A busca do próprio KOReader (sdcv) continua respondendo por: %1"
 
@@ -288,6 +297,9 @@ msgstr "Marcar como dominada"
 
 msgid "Mastered (%1)"
 msgstr "Dominadas (%1)"
+
+msgid "Mastered ✓"
+msgstr "Dominada ✓"
 
 msgid "Maximum of %1 buttons. Remove one first."
 msgstr "Máximo de %1 botões. Remova um primeiro."
@@ -334,6 +346,12 @@ msgstr "Sem definição."
 msgid "No dictionaries found. Install or enable a dictionary first."
 msgstr "Nenhum dicionário encontrado. Instale ou ative um dicionário primeiro."
 
+msgid "No dictionary is installed yet. KOReader can download free ones for many languages."
+msgstr "Ainda não há nenhum dicionário instalado. O KOReader pode baixar dicionários gratuitos para muitos idiomas."
+
+msgid "No entry for “%1”. Similar word:"
+msgstr "Não há verbete para “%1”. Palavra parecida:"
+
 msgid "No other dictionary plugins detected."
 msgstr "Nenhum outro plugin de dicionário detectado."
 
@@ -378,6 +396,9 @@ msgstr "Apenas palavras aleatórias"
 
 msgid "Only saved words"
 msgstr "Apenas palavras salvas"
+
+msgid "Open in KOReader's window"
+msgstr "Abrir na janela do KOReader"
 
 msgid "Other plugins"
 msgstr "Outros plugins"
@@ -460,6 +481,9 @@ msgstr "Destino ao salvar: %1"
 msgid "Save for review"
 msgstr "Salvar para revisão"
 
+msgid "Saved ✓"
+msgstr "Salva ✓"
+
 msgid "Screen edge"
 msgstr "Borda da tela"
 
@@ -483,6 +507,9 @@ msgstr "Aplicar"
 
 msgid "Show buttons from other plugins"
 msgstr "Mostrar botões de outros plugins"
+
+msgid "Show meaning"
+msgstr "Mostrar significado"
 
 msgid "Show review word when opening a book"
 msgstr "Mostrar palavra de revisão ao abrir um livro"
@@ -618,6 +645,9 @@ msgstr "Versão %1 build %2"
 
 msgid "Version %1 is installed and starts with KOReader's next restart."
 msgstr "A versão %1 está instalada e será usada quando você reiniciar o KOReader."
+
+msgid "Vocabulary Builder keeps the word until you delete it there."
+msgstr "O Vocabulary Builder a mantém até você apagá-la lá."
 
 msgid "Vocabulary Builder only"
 msgstr "Somente Vocabulary Builder"

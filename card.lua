@@ -16,6 +16,7 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local IconWidget = require("ui/widget/iconwidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
 local Size = require("ui/size")
@@ -36,6 +37,7 @@ local ICON_SIZE = 24 -- of the buttons of the card, with text of size UI_FONT_SI
 local BUTTON_ROW_HEIGHT = 46
 local LINE_HEIGHT = 1.3 -- of the definition, see cardhtml.lua
 local LOW_CARD = 14 -- so many times the height of the letters: a card with less room, as on a screen held sideways, saves lines
+local SMALL_TEXT_SIZE = 0.78 -- of a note in the heading, beside the text of the definition
 local POPUP_BORDER_THICKNESS_DEFAULT = Size.border.thin
 local POPUP_BORDER_DARKNESS_DEFAULT = 1.0
 
@@ -306,6 +308,12 @@ function CardButton:init()
 	end
 end
 
+function CardButton:setText(text)
+	self.text, self.icon, self.icon_file = text, nil, nil
+	self[1]:free()
+	self:init()
+end
+
 function CardButton:onTapSelectButton()
 	if not self.disabled then
 		self.callback()
@@ -316,21 +324,26 @@ end
 -- How to show the labels of buttons that share a line, with `room` for all labels together: the words at `size`, or a
 -- little smaller, down to `small_size`; or the second choice of each button, which is its short label or an icon, down to
 -- `min_size`; and if nothing else helps, the longest words lose their ends. Icons shrink with the words.
--- items: { label =, short_label =, icon =, icon_file =, icon_first = true if the icon is no second choice }
+-- items: { label =, short_label =, icon =, icon_file =, icon_first = true if the icon is no second choice, other_state =
+-- the same button after a tap on it: it has room for both, so that the row stays as it is }
 -- measure(text, item, size) returns the width of a word.
 -- Returns for each item { width =, and text =, icon = or icon_file = }, their width together, and the sizes of the words
 -- and of the icons.
 local function fitLabels(items, room, size, small_size, min_size, icon_size, measure)
 	local labels, width, icons, now
+	local function newLabel(item, second_choice)
+		if (item.icon or item.icon_file) and (item.icon_first or second_choice) then
+			return { icon = item.icon, icon_file = item.icon_file, width = icons }
+		end
+		local text = second_choice and item.short_label or item.label
+		return { text = text, width = measure(text, item, now) }
+	end
 	local function try(second_choice)
 		labels, width, icons = {}, 0, math.floor(icon_size * now / size)
 		for i, item in ipairs(items) do
-			local label = { width = icons }
-			if (item.icon or item.icon_file) and (item.icon_first or second_choice) then
-				label.icon, label.icon_file = item.icon, item.icon_file
-			else
-				label.text = second_choice and item.short_label or item.label
-				label.width = measure(label.text, item, now)
+			local label = newLabel(item, second_choice)
+			if item.other_state then
+				label.width = math.max(label.width, newLabel(item.other_state, second_choice).width)
 			end
 			labels[i] = label
 			width = width + label.width
@@ -366,14 +379,38 @@ end
 
 -- Card -------------------------------------------------------------------------
 
--- A frame that cannot be seen, but knows where on the screen its content stands.
-local function newArea(content)
-	return FrameContainer:new({ bordersize = 0, margin = 0, padding = 0, content })
+-- Rows that can be tapped as one.
+local TapArea = InputContainer:extend({
+	width = nil,
+	callback = nil, -- function(area)
+})
+
+function TapArea:init()
+	self.dimen = Geom:new({ x = 0, y = 0, w = self.width, h = self[1]:getSize().h })
+	self[1] = LeftContainer:new({ dimen = self.dimen:copy(), self[1] })
+	self.ges_events = {
+		TapRows = {
+			GestureRange:new({
+				ges = "tap",
+				range = function()
+					return self.dimen
+				end,
+			}),
+		},
+	}
+end
+
+function TapArea:onTapRows()
+	self.callback(self.dimen)
+	return true
 end
 
 local Card = InputContainer:extend({
 	-- The entry
 	word = "", -- the headword
+	asked_word = nil, -- the word that was asked for, if the headword is another one
+	is_similar_word = false, -- the headword is only spelt like it, and may have nothing to do with it
+	note = nil, -- a line above the headword
 	pronunciation = nil, -- stands beside it, if the style takes it out of the definition
 	counter = nil, -- "2/3", if there are several entries
 	dictionary_name = nil,
@@ -401,13 +438,14 @@ local Card = InputContainer:extend({
 	-- Rows above the heading
 	breadcrumb_labels = nil, -- the words looked up one from the other, if there are at least two
 	custom_title = nil, -- a title, instead of these
-	kindle_tabs = nil, -- the buttons of the Kindle style: as fitLabels() takes them, with callback = and active =
+	kindle_tabs = nil, -- the buttons of the Kindle style: as fitLabels() takes them, with id =, callback = and active =
 
 	-- What it does
-	actions = nil, -- the buttons at the bottom: as fitLabels() takes them, with callback =, disabled = and needs_network =
+	actions = nil, -- the buttons at the bottom: as fitLabels() takes them, with id =, callback = and disabled =
+	extra_actions = nil, -- a row of buttons above these
 	prev_callback = nil, -- function(start_at), see above
 	next_callback = nil,
-	open_callback = nil,
+	heading_callback = nil, -- function(area) of a tapped heading, which stands in this area of the screen
 	close_preview_callback = nil,
 	breadcrumb_callback = nil, -- function(index) of a tapped word
 	lookup_word_callback = nil, -- function(text) of the text selected in the definition
@@ -431,6 +469,11 @@ end
 function Card.hasMoreRoomAbove(boxes)
 	local top, bottom = getSelectedArea(boxes)
 	return top ~= nil and top > Screen:getHeight() - bottom
+end
+
+-- A frame that cannot be seen, but knows where on the screen its content stands.
+local function newArea(content)
+	return FrameContainer:new({ bordersize = 0, margin = 0, padding = 0, content })
 end
 
 function Card:init()
@@ -457,6 +500,7 @@ function Card:init()
 			Close = { { Device.input.group.Back } },
 			NextPage = { { Device.input.group.PgFwd } },
 			PrevPage = { { Device.input.group.PgBack } },
+			TapHeading = self.heading_callback and { { { "Menu", "Press" } } } or nil,
 		}
 	end
 
@@ -489,6 +533,11 @@ function Card:init()
 	local function addRow(rows, widget)
 		table.insert(rows, HorizontalGroup:new({ HorizontalSpan:new({ width = layout.content_padding_left }), widget }))
 	end
+	self.buttons = {} -- [id of a button] = its widget
+	self.button_rows = {} -- see updateButton
+	local function addButtonRow(rows, buttons, make)
+		table.insert(self.button_rows, { rows = rows, index = #rows, buttons = buttons, make = make })
+	end
 	local function newRule(width, thickness, color)
 		return LineWidget:new({ background = color, dimen = Geom:new({ w = width, h = math.max(1, thickness) }) })
 	end
@@ -500,7 +549,7 @@ function Card:init()
 	addGap(above, layout.panel_padding_top)
 
 	-- The words that led here, or a title; and the buttons of the Kindle style.
-	local top_rows = {}
+	local top_rows, tab_row = {}, nil
 	if self.custom_title then
 		table.insert(top_rows, TextWidget:new({
 			text = self.custom_title,
@@ -512,6 +561,7 @@ function Card:init()
 		table.insert(top_rows, self.trail)
 		if self.kindle_tabs and #self.kindle_tabs > 0 then
 			table.insert(top_rows, self:makeKindleTabsRow(content_width))
+			tab_row = #top_rows
 		end
 	end
 	for index, widget in ipairs(top_rows) do
@@ -519,6 +569,11 @@ function Card:init()
 			addGap(above, Screen:scaleBySize(6))
 		end
 		addRow(above, widget)
+		if index == tab_row then
+			addButtonRow(above[#above], self.kindle_tabs, function()
+				return self:makeKindleTabsRow(content_width)
+			end)
+		end
 	end
 	if #top_rows > 0 then
 		addGap(above, layout.breadcrumb_gap)
@@ -526,11 +581,16 @@ function Card:init()
 		addGap(above, layout.breadcrumb_bottom_margin)
 	end
 
-	self.heading = newArea(self:makeHeading(content_width))
-	addRow(above, self.heading)
+	self.heading = self:makeHeading(content_width)
 	if self.dictionary_name and not layout.dictionary_at_end then
-		addRow(above, self:makeDictionaryName(content_width))
+		table.insert(self.heading, self:makeDictionaryName(content_width))
 	end
+	if self.heading_callback then
+		self.heading = TapArea:new({ width = content_width, callback = self.heading_callback, self.heading })
+	else
+		self.heading = newArea(self.heading)
+	end
+	addRow(above, self.heading)
 	addGap(above, layout.heading_gap * em)
 	if layout.heading_rule_color then
 		addRow(above, newRule(content_width, Screen:scaleBySize(1), layout.heading_rule_color))
@@ -548,19 +608,33 @@ function Card:init()
 		addRow(below, name_below)
 	end
 	addGap(below, layout.text_button_gap)
-	if not layout.top_border_only then
-		table.insert(below, newRule(inner_width, layout.button_row_separator_width, layout.body_separator_color))
+	for _, buttons in ipairs({ self.extra_actions or {}, self.actions or {} }) do
+		if #buttons > 0 then
+			if not layout.top_border_only then
+				table.insert(below, newRule(inner_width, layout.button_row_separator_width, layout.body_separator_color))
+			end
+			table.insert(below, self:makeButtons(inner_width, buttons))
+			addButtonRow(below, buttons, function()
+				return self:makeButtons(inner_width, buttons)
+			end)
+		end
 	end
-	table.insert(below, self:makeButtons(inner_width))
 	addGap(below, layout.panel_padding_bottom)
 	if layout.top_border_only and (self.center_on_screen or self.anchor_top) then
 		table.insert(below, newRule(inner_width, border, border_color))
 	end
 
 	local fixed_height = above:getSize().h + below:getSize().h + 2 * frame_border
-	self.htmlwidget = self:makeHtmlWidget(content_width,
-		math.max(max_height - fixed_height, math.ceil(2 * LINE_HEIGHT * em) + Screen:scaleBySize(4)))
-	self:cropToText()
+	self.htmlwidget = Card.newPage({
+		html_body = self.html_body,
+		css = self.css,
+		html_resource_directory = self.html_resource_directory,
+		font_size = self.font_size,
+		width = content_width,
+		height = math.max(max_height - fixed_height, math.ceil(2 * LINE_HEIGHT * em) + Screen:scaleBySize(4)),
+		dialog = self,
+		link_tapped_callback = self.link_tapped_callback,
+	})
 	if self.start_at > 0 then
 		self.htmlwidget:scrollToRatio(self.start_at)
 	end
@@ -607,13 +681,6 @@ function Card:init()
 	})
 end
 
--- Whether this place is on the text of the card: on the heading, the definition or the name of the dictionary.
-function Card:isOnText(pos)
-	local first, last = self.heading.dimen, self.last_text.dimen
-	return first ~= nil and last ~= nil and pos.x >= first.x and pos.x < last.x + self.htmlwidget.dimen.w
-		and pos.y >= first.y and pos.y < last.y + last.h
-end
-
 -- A piece of text in the card's font. size: relative to the definition. beside: a text whose line it shares.
 function Card:makeText(text, size, fields)
 	local face, bold = getFont(self.font_family, self.font_size * size, fields.bold, fields.italic)
@@ -631,16 +698,34 @@ function Card:makeText(text, size, fields)
 	})
 end
 
--- The headword, as large as the style wants it, or a little smaller to keep it on one line, or else on several lines.
--- Beside it the counter, and the pronunciation if there is room for it.
+-- Whether this place is on the text of the card: on the heading, the definition or the name of the dictionary.
+function Card:isOnText(pos)
+	local first, last = self.heading.dimen, self.last_text.dimen
+	return first ~= nil and last ~= nil and pos.x >= first.x and pos.x < last.x + self.htmlwidget.dimen.w
+		and pos.y >= first.y and pos.y < last.y + last.h
+end
+
+-- The word of the entry, with what belongs on its line. The word that was asked for goes in front of it, if it is another
+-- one, or on a line of its own above.
 function Card:makeHeading(width)
 	local layout = self._layout
 	local gap = Screen:scaleBySize(self.font_size * 0.3)
-	local room, counter = width, layout.dictionary_at_end and self.counter
-	if counter then
-		local probe = self:makeText(counter, layout.counter_size, {})
-		room = width - gap - probe:getSize().w
+	local function getWidth(text, size)
+		local probe = self:makeText(text, size, {})
+		local text_width = probe:getSize().w
 		probe:free()
+		return text_width
+	end
+
+	local at_end, room = {}, width
+	if layout.dictionary_at_end and self.counter then
+		table.insert(at_end, { text = self.counter, size = layout.counter_size })
+	end
+	if self.heading_callback then
+		table.insert(at_end, { text = "▾", size = 1 })
+	end
+	for _, item in ipairs(at_end) do
+		room = room - gap - getWidth(item.text, item.size)
 	end
 
 	local size, word = layout.word_size
@@ -657,14 +742,46 @@ function Card:makeHeading(width)
 		end
 		size = math.max(1, math.min(size - 0.02, size * room / word_width))
 	end
-
+	room = room - word:getSize().w
 	self.headword, self.headword_size = newArea(word), size
-	local line = HorizontalGroup:new({ align = "top", self.headword })
-	local rows = VerticalGroup:new({ align = "left", line })
+
+	local line = HorizontalGroup:new({ align = "top" })
+	local rows = VerticalGroup:new({ align = "left" })
+	if self.note then
+		table.insert(rows, self:makeLines(self.note, SMALL_TEXT_SIZE, width, 2, { color = Blitbuffer.COLOR_GRAY_4 }))
+	end
+	if self.asked_word then
+		local sign = self.is_similar_word and "≈" or BD.mirroredUILayout() and "←" or "→"
+		local asked_size = layout.word_size * 0.8
+		local sign_width = gap + getWidth(sign, asked_size)
+		local asked_width = getWidth(self.asked_word, asked_size)
+		local needed = asked_width + sign_width + gap
+		local fits = needed <= room
+		local fields = { color = Blitbuffer.COLOR_GRAY_4, beside = fits and word or nil, max_width = width - sign_width }
+		if asked_width > fields.max_width then
+			asked_size = math.max(0.5, asked_size * 0.98 * fields.max_width / asked_width)
+		end
+		local asked = HorizontalGroup:new({
+			align = "top",
+			self:makeText(self.asked_word, asked_size, fields),
+			HorizontalSpan:new({ width = gap }),
+			self:makeText(sign, asked_size, fields),
+		})
+		if fits then
+			room = room - needed
+			table.insert(line, asked)
+			table.insert(line, HorizontalSpan:new({ width = gap }))
+		else
+			table.insert(rows, asked)
+		end
+	end
+	table.insert(line, self.headword)
+	table.insert(rows, line)
 	if self.pronunciation then
 		local fields = { color = Blitbuffer.COLOR_GRAY_4, beside = word }
 		local pronunciation = self:makeText(self.pronunciation, layout.pronunciation_size, fields)
-		if word:getSize().w + gap + pronunciation:getSize().w <= room then
+		if gap + pronunciation:getSize().w <= room then
+			room = room - gap - pronunciation:getSize().w
 			table.insert(line, HorizontalSpan:new({ width = gap }))
 			table.insert(line, pronunciation)
 		else
@@ -672,19 +789,21 @@ function Card:makeHeading(width)
 			table.insert(rows, self:makeLines(self.pronunciation, layout.pronunciation_size, width, 3, fields))
 		end
 	end
-	if counter then
-		table.insert(line, HorizontalSpan:new({ width = gap }))
-		table.insert(line, self:makeText(counter, layout.counter_size, { color = Blitbuffer.COLOR_GRAY_6, beside = word }))
+	if self.is_low and self.dictionary_name and layout.dictionary_at_end
+		and room - 2 * gap > 5 * Screen:scaleBySize(self.font_size) then -- otherwise it gets its line below the definition
+		table.insert(at_end, self.counter and 2 or 1, {
+			text = self.dictionary_name,
+			size = layout.dictionary_size,
+			italic = layout.dictionary_italic,
+			gap = 2 * gap,
+			max_width = room - 2 * gap,
+		})
+		self.is_name_in_heading = true
 	end
-	if self.dictionary_name and layout.dictionary_at_end and self.is_low then
-		local rest = width - line:getSize().w - 2 * gap
-		line:resetLayout()
-		if rest > 5 * Screen:scaleBySize(self.font_size) then -- otherwise it gets its line below the definition after all
-			table.insert(line, HorizontalSpan:new({ width = 2 * gap }))
-			table.insert(line, self:makeText(self.dictionary_name, layout.dictionary_size,
-				{ italic = layout.dictionary_italic, color = Blitbuffer.COLOR_GRAY_6, beside = word, max_width = rest }))
-			self.is_name_in_heading = true
-		end
+	for _, item in ipairs(at_end) do
+		table.insert(line, HorizontalSpan:new({ width = item.gap or gap }))
+		table.insert(line, self:makeText(item.text, item.size,
+			{ italic = item.italic, color = Blitbuffer.COLOR_GRAY_6, beside = word, max_width = item.max_width }))
 	end
 	return rows
 end
@@ -745,41 +864,43 @@ function Card:makeDictionaryName(width)
 	return name
 end
 
-function Card:makeHtmlWidget(width, height)
+--- The text of an entry, as high as it needs to be. If it needs more than the height it may have, it has pages.
+-- @param page html_body, css, html_resource_directory and font_size; width and height, the most that it may have; dialog,
+--  the window that it stands in; and link_tapped_callback, if links are to do something
+-- @return the widget, and whether it has more than one page
+function Card.newPage(page)
 	-- MuPDF has one parser for pages without mistakes, which does not know tags in capitals, and falls back to the other
 	-- one by itself. That one would decode "&amp;lt;" twice.
-	local has_capital_tags = self.html_body:find("</?%u") ~= nil
-	return ScrollHtmlWidget:new({
-		html_body = has_capital_tags and self.html_body:gsub("<BR", "<br") or self.html_body, -- KOReader has a fix for "<br>"
+	local has_capital_tags = page.html_body:find("</?%u") ~= nil
+	local widget = ScrollHtmlWidget:new({
+		html_body = has_capital_tags and page.html_body:gsub("<BR", "<br") or page.html_body, -- KOReader has a fix for "<br>"
 		is_xhtml = not has_capital_tags,
-		css = self.css,
-		html_resource_directory = self.html_resource_directory,
-		default_font_size = Screen:scaleBySize(self.font_size),
-		width = width,
-		height = height,
+		css = page.css,
+		html_resource_directory = page.html_resource_directory,
+		default_font_size = Screen:scaleBySize(page.font_size),
+		width = page.width,
+		height = page.height,
 		scroll_bar_width = Screen:scaleBySize(6),
 		text_scroll_span = Screen:scaleBySize(8),
-		dialog = self,
+		dialog = page.dialog,
 		highlight_text_selection = true,
-		html_link_tapped_callback = self.link_tapped_callback,
+		html_link_tapped_callback = page.link_tapped_callback,
 	})
-end
-
--- Cuts the page with the definition off below its last line. Laying it out anew at that height would not do: what fits
--- on one page as measured can need a second one then.
-function Card:cropToText()
-	local widget = self.htmlwidget
 	local text_height = widget:getSinglePageHeight() -- nil if there is more than one page
-	if text_height then
-		widget.ges_events.ScrollText = nil -- nothing to scroll: the card gets the swipe, which may close it
+	if not text_height then
+		return widget, true
 	end
-	local height = text_height and math.max(text_height, Screen:scaleBySize(self.font_size)) + Screen:scaleBySize(4)
-	if height and height < widget.dimen.h then
+	-- Cut off below the last line. Laying it out anew at that height would not do: what fits on one page as measured can
+	-- need a second one then.
+	local height = math.max(text_height, Screen:scaleBySize(page.font_size)) + Screen:scaleBySize(4)
+	if height < widget.dimen.h then
 		widget.htmlbox_widget.dimen.h = height
 		widget.v_scroll_bar.height = height
 		widget[1]:resetLayout()
 		widget.dimen.h = height
 	end
+	widget.ges_events.ScrollText = nil -- nothing to scroll: a swipe is for the window
+	return widget, false
 end
 
 -- The words looked up one from the other, the last one in bold: as many of them as there is room for, and "…" for those
@@ -849,7 +970,7 @@ function Card:makeKindleTabsRow(width)
 	probe:free()
 	local labels, labels_width
 	local icon_size
-	labels, labels_width, size, icon_size = fitLabels(self.kindle_tabs, width - gaps * min_gap, size, size - 2, 12, height, function(...)
+	labels, labels_width, size, icon_size = fitLabels(self.kindle_tabs, width - gaps * min_gap, size, size - 2, 8, height, function(...)
 		local word = newText(...)
 		local word_width = word:getSize().w
 		word:free()
@@ -863,20 +984,23 @@ function Card:makeKindleTabsRow(width)
 		if index > 1 then
 			table.insert(row, HorizontalSpan:new({ width = gap }))
 		end
+		self.buttons[tab.id] = CardButton:new({
+			text = label.text,
+			icon = label.icon,
+			icon_file = label.icon_file,
+			icon_size = icon_size,
+			face = Font:getFace("cfont", size),
+			bold = tab.active,
+			fgcolor = not tab.active and Blitbuffer.COLOR_GRAY_4 or nil,
+			max_width = label.width,
+			width = label.width,
+			height = height,
+			reach = math.floor(min_gap / 2),
+			disabled = tab.disabled,
+			callback = tab.callback,
+		})
 		table.insert(row, VerticalGroup:new({
-			CardButton:new({
-				text = label.text,
-				icon = label.icon,
-				icon_file = label.icon_file,
-				icon_size = icon_size,
-				face = Font:getFace("cfont", size),
-				bold = tab.active,
-				fgcolor = not tab.active and Blitbuffer.COLOR_GRAY_4 or nil,
-				max_width = label.width,
-				height = height,
-				reach = math.floor(min_gap / 2),
-				callback = tab.callback,
-			}),
+			self.buttons[tab.id],
 			VerticalSpan:new({ width = bar_height }),
 			LineWidget:new({
 				background = tab.active and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE,
@@ -887,10 +1011,9 @@ function Card:makeKindleTabsRow(width)
 	return row
 end
 
--- The buttons at the bottom: over the whole width, or side by side at the edge of the text (Kobo).
-function Card:makeButtons(width)
+-- A row of buttons at the bottom: over the whole width, or side by side at the edge of the text (Kobo).
+function Card:makeButtons(width, buttons)
 	local layout = self._layout
-	local buttons = self.actions or {}
 	local scale = self.font_size / UI_FONT_SIZE
 	local height = Screen:scaleBySize(BUTTON_ROW_HEIGHT * scale * (layout.button_height_scale or 1))
 	local packed = layout.button_layout_mode == "compact_left"
@@ -911,7 +1034,6 @@ function Card:makeButtons(width)
 	local spare = packed and 0 or math.max(0, room - labels_width)
 
 	local row = HorizontalGroup:new({ HorizontalSpan:new({ width = margin }) })
-	self.buttons = {} -- their widgets, in the same order
 	for index, button in ipairs(buttons) do
 		if index > 1 and separator_width > 0 then
 			table.insert(row, LineWidget:new({
@@ -920,7 +1042,7 @@ function Card:makeButtons(width)
 			}))
 		end
 		local label = labels[index]
-		self.buttons[index] = CardButton:new({
+		local widget = CardButton:new({
 			text = label.text,
 			icon = label.icon,
 			icon_file = label.icon_file,
@@ -931,11 +1053,10 @@ function Card:makeButtons(width)
 			width = label.width + 2 * padding + math.floor(spare * index / #buttons) - math.floor(spare * (index - 1) / #buttons),
 			height = height,
 			disabled = button.disabled,
-			callback = function()
-				return self:onActionButton(index)
-			end,
+			callback = button.callback,
 		})
-		table.insert(row, self.buttons[index])
+		self.buttons[button.id] = widget
+		table.insert(row, widget)
 	end
 	return row
 end
@@ -969,57 +1090,43 @@ function Card:onScreenResize()
 	self:onClose()
 end
 
-function Card:onActionButton(action_index)
-	local entry = self.actions and self.actions[action_index]
-	if not entry then
-		return true
-	end
-
-	if entry.needs_network then
-		-- Wikipedia/Translate: don't close this card yet -- wait for
-		-- NetworkMgr:runWhenOnline to confirm we're actually online (it
-		-- shows the "connect to wifi?" prompt itself when needed). If the
-		-- user declines, this callback is simply never invoked and the card
-		-- is left open exactly as it was, instead of closing while leaving
-		-- the selected word with no dictionary popup to show for it.
-		local NetworkMgr = require("ui/network/manager")
-		NetworkMgr:runWhenOnline(function()
-			UIManager:close(self)
-			if entry.callback then
-				entry.callback()
-			end
-		end)
-		return true
-	end
-
-	UIManager:close(self)
-	if entry.callback then
-		return entry.callback()
-	end
-	return true
+-- The page of the definition that is shown, in the form of start_at.
+function Card:getPosition()
+	local pages = self.htmlwidget.htmlbox_widget
+	return (pages.page_number - 0.5) / pages.page_count
 end
 
+-- Gives the button with the same id, if there is one, another label, or greys it out (disabled = true). The row may have
+-- to be laid out anew for it, but the card keeps its size.
+function Card:updateButton(new)
+	for _, row in ipairs(self.button_rows) do
+		for i, old in ipairs(row.buttons) do
+			local is_changed = old.label ~= new.label or old.icon_file ~= new.icon_file or new.disabled and not old.disabled
+			if old.id == new.id and is_changed then
+				new.callback, new.disabled = old.callback, new.disabled or old.disabled
+				row.buttons[i] = new
+				row.rows[row.index]:free()
+				row.rows[row.index] = row.make()
+				row.rows:resetLayout()
+				UIManager:setDirty(self, function()
+					local area, button = self.container.dimen, self.buttons[new.id].dimen
+					return "ui", Geom:new({ x = area.x, y = button.y, w = area.w, h = button.h })
+				end)
+			end
+		end
+	end
+end
 
 function Card:onPrevDictionary()
-	if not self.result_count or self.result_count <= 1 then
-		return true
-	end
-
-	UIManager:close(self)
 	if self.prev_callback then
-		return self.prev_callback()
+		self.prev_callback()
 	end
 	return true
 end
 
 function Card:onNextDictionary()
-	if not self.result_count or self.result_count <= 1 then
-		return true
-	end
-
-	UIManager:close(self)
 	if self.next_callback then
-		return self.next_callback()
+		self.next_callback()
 	end
 	return true
 end
@@ -1034,7 +1141,7 @@ function Card:onTapClose(_arg, ges)
 	then
 		return self:onClosePreview()
 	elseif ges and ges.pos and self:isOnText(ges.pos) then
-		return self.htmlwidget:onTapScrollText(nil, ges) -- the heading turns the pages like the definition itself
+		return self.htmlwidget:onTapScrollText(nil, ges) -- a heading without a menu turns the pages like the definition
 	end
 
 	return false
@@ -1051,7 +1158,7 @@ function Card:onHoldOnCard(_arg, ges)
 	end
 
 	self.held_headword = nil
-	if ges and ges.pos and self.headword and self.headword.dimen and not ges.pos:notIntersectWith(self.headword.dimen) then
+	if ges and ges.pos and self.headword.dimen and not ges.pos:notIntersectWith(self.headword.dimen) then
 		self.held_headword = ges.pos:copy()
 		return true
 	end
@@ -1100,17 +1207,23 @@ function Card:onHoldReleaseOnCard(_arg, ges)
 	return ok
 end
 
+-- For readers with keys.
+function Card:onTapHeading()
+	self.heading_callback(self.heading.dimen)
+	return true
+end
+
 -- The page-turn buttons get here when the definition has no more pages that way: they go on to the next entry, or back
 -- to the end of the previous one.
 function Card:onNextPage()
-	if self.next_callback and self.result_count > 1 then
+	if self.next_callback then
 		self.next_callback()
 	end
 	return true
 end
 
 function Card:onPrevPage()
-	if self.prev_callback and self.result_count > 1 then
+	if self.prev_callback then
 		self.prev_callback(1)
 	end
 	return true
@@ -1126,7 +1239,8 @@ function Card:onSwipeFollow(_arg, ges)
 		return self:onNextDictionary()
 	elseif direction == "east" then
 		return self:onPrevDictionary()
-	elseif (ges.direction == "north" or ges.direction == "south") and ges.pos and self:isOnText(ges.pos) then
+	elseif (ges.direction == "north" or ges.direction == "south") and self.htmlwidget.ges_events.ScrollText
+		and ges.pos and self:isOnText(ges.pos) then
 		return self.htmlwidget:onScrollText(nil, ges)
 	elseif self.center_on_screen and (ges.direction == "north" or ges.direction == "south") then
 		-- Centered card: either vertical swipe direction dismisses it, since
@@ -1147,24 +1261,26 @@ end
 -- and corners. As narrow as its longest label, and centred on the text as far
 -- as the screen allows.
 local SmallMenu = InputContainer:extend({
-	actions = nil, -- ordered list of { text = "...", disabled = ..., callback = function() ... end }
-	boxes = nil, -- selection boxes (screen-space, same shape showDict/onLookupWord receive): it always stands beside the selection, also while the card is at the edge of the screen
+	actions = nil, -- its buttons: { id =, text =, other_text = see updateButton, disabled =, callback = }
+	lookup = nil, -- the look-up that it belongs to, for main.lua
+	boxes = nil, -- of the selected text
 	neighbour = nil, -- the area of the card or of KOReader's own dictionary window, see moveAside
 	close_callback = nil,
-	plugin = nil, -- the owning FloatingDictionary instance; used to (a) read the dictionary's own font, and (b) find the dictionary card's current dimen so taps over it aren't swallowed
-	style_id = nil, -- popup presentation style id; see getPopupStyleLayout
-	border_thickness = nil, -- falls back to POPUP_BORDER_THICKNESS_DEFAULT
-	border_color = nil, -- falls back to POPUP_BORDER_DARKNESS_DEFAULT's color
-	font_size = nil, -- falls back to UI_FONT_SIZE; normally the dictionary's own getPopupFontSize()
+	plugin = nil,
+
+	-- It looks like the card.
+	style_id = nil,
+	border_thickness = nil,
+	border_color = nil,
+	font_size = nil,
 })
 
 function SmallMenu:init()
 	local layout = getPopupStyleLayout(self.style_id)
 	local screen_width = Screen:getWidth()
-	local screen_height = Screen:getHeight()
 
 	if Device:isTouchDevice() then
-		local range = Geom:new({ x = 0, y = 0, w = screen_width, h = screen_height })
+		local range = Geom:new({ x = 0, y = 0, w = screen_width, h = Screen:getHeight() })
 		self.ges_events = {
 			TapClose = { GestureRange:new({ ges = "tap", range = range }) },
 			-- This menu never itself responds to swipe/hold: they are only
@@ -1185,79 +1301,47 @@ function SmallMenu:init()
 	local border_thickness = self.border_thickness or POPUP_BORDER_THICKNESS_DEFAULT
 	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
 	local font_size = self.font_size or UI_FONT_SIZE
-	local row_height = Screen:scaleBySize(BUTTON_ROW_HEIGHT * (font_size / UI_FONT_SIZE) * (layout.button_height_scale or 1))
-	-- Small horizontal margin only: this menu should hug the longest label
-	-- (e.g. "Highlight") rather than pad it out with extra empty space on
-	-- either side.
-	local row_padding_h = Screen:scaleBySize(4) -- inside the card, left/right of each label
-	-- Only a small safety floor (not a target width): this menu is meant to
-	-- hug the longest button label, not pad every row out to some fixed
-	-- minimum width -- a big min_row_width was exactly what left noticeable
-	-- empty space on either side of short labels like "Note" or "Save".
-	local min_row_width = Screen:scaleBySize(56)
-	-- Only a screen-fit ceiling now (was 62% of the screen, which could clip a
-	-- long custom Button Text with "..."): a label is always shown in full.
-	local max_card_width = screen_width - 2 * layout.card_outer_side_margin
-
-	-- The font of the card, so that the two look like one.
 	local face = getFont(getFontFamily(self.plugin), font_size)
+	local row_height = Screen:scaleBySize(BUTTON_ROW_HEIGHT * (font_size / UI_FONT_SIZE) * (layout.button_height_scale or 1))
+	local row_padding = Screen:scaleBySize(4) -- on both sides of a button
+	self.margin = layout.card_outer_side_margin -- to the edges of the screen
 
-	-- Size the card to its own content (longest label) rather than
-	-- stretching edge to edge: measure each label once, up front, so every
-	-- row shares one common width and the separator lines line up exactly
-	-- with the card's inner edges.
+	-- As wide as its longest label, if the screen is.
 	local label_width = 0
-	for _, action in ipairs(self.actions or {}) do
-		local probe = TextWidget:new({ text = action.text or "", face = face })
-		local w = probe:getSize().w or 0
-		probe:free()
-		if w > label_width then
-			label_width = w
+	for _, action in ipairs(self.actions) do
+		for _, text in ipairs({ action.text, action.other_text }) do
+			local probe = TextWidget:new({ text = text, face = face })
+			label_width = math.max(label_width, probe:getSize().w)
+			probe:free()
 		end
 	end
-	label_width = label_width + 2 * Size.padding.button + Screen:scaleBySize(2)
-
-	local row_width = math.max(min_row_width, label_width)
-	row_width = math.min(row_width, max_card_width - 2 * row_padding_h - 2 * border_thickness)
-
-	-- Full inner width of the card (everything inside the border, including
-	-- the horizontal margin around each button) -- separators span exactly
-	-- this width, so they touch the left/right border on both ends instead
-	-- of stopping short of it the way they would if they only spanned the
-	-- narrower button width.
-	local full_row_width = row_width + 2 * row_padding_h
+	local button_width = math.min(
+		math.max(Screen:scaleBySize(56), label_width + 2 * Size.padding.large),
+		screen_width - 2 * (self.margin + border_thickness + row_padding))
 
 	local rows = {}
-	for index, action in ipairs(self.actions or {}) do
+	self.buttons = {} -- their widgets, in the order of the actions
+	for index, action in ipairs(self.actions) do
 		if index > 1 then
-			-- Same thickness as the card's own outer border (not the
-			-- thinner shared button_row_separator_width the full-width
-			-- dictionary popup uses) and spanning the full card width
-			-- edge-to-edge, so the menu reads as one integrated piece
-			-- rather than a border with shorter internal rules.
 			table.insert(rows, LineWidget:new({
 				background = border_color,
-				dimen = Geom:new({ w = full_row_width, h = border_thickness }),
+				dimen = Geom:new({ w = button_width + 2 * row_padding, h = border_thickness }),
 			}))
 		end
 		local button = CardButton:new({
 			text = action.text,
 			face = face,
-			max_width = row_width - 2 * Size.padding.button,
-			width = row_width,
+			max_width = button_width - 2 * Size.padding.button,
+			width = button_width,
 			height = row_height,
 			disabled = action.disabled,
 			callback = action.callback,
 		})
-		-- The horizontal margin around the button now lives here, on the
-		-- row itself, instead of as padding on the outer FrameContainer --
-		-- that's what lets the separator LineWidget above span the full
-		-- card width while the button underneath it still keeps its own
-		-- small inset.
+		self.buttons[index] = button
 		table.insert(rows, HorizontalGroup:new({
-			HorizontalSpan:new({ width = row_padding_h }),
+			HorizontalSpan:new({ width = row_padding }),
 			button,
-			HorizontalSpan:new({ width = row_padding_h }),
+			HorizontalSpan:new({ width = row_padding }),
 		}))
 	end
 
@@ -1266,14 +1350,9 @@ function SmallMenu:init()
 		bordersize = border_thickness,
 		color = border_color,
 		radius = layout.card_radius,
-		padding_left = 0,
-		padding_right = 0,
-		padding_top = 0,
-		padding_bottom = 0,
+		padding = 0,
 		VerticalGroup:new(rows),
 	})
-
-	self.margin = layout.card_outer_side_margin -- to the edges of the screen
 	self:moveAside(self.neighbour)
 end
 
@@ -1346,7 +1425,6 @@ function SmallMenu:onShow()
 	end)
 end
 
-
 function SmallMenu:onCloseWidget()
 	if self.card.dimen then -- it has been painted
 		UIManager:setDirty(nil, "partial", self.card.dimen:copy()) -- it may be shown again somewhere else, see moveAside
@@ -1359,7 +1437,7 @@ function SmallMenu:onClose(_arg, key)
 	if self.close_callback then
 		self.close_callback()
 	end
-	local card = key and self.plugin and self.plugin.current_popup
+	local card = key and self.plugin.current_popup
 	if card and UIManager:isWidgetShown(card) then
 		card:onClose()
 	end
@@ -1368,6 +1446,19 @@ end
 
 function SmallMenu:onScreenResize()
 	self:onClose()
+end
+
+-- Shows the other text of a button, or the usual one again.
+function SmallMenu:updateButton(id, shows_other)
+	for i, action in ipairs(self.actions) do
+		local button, text = self.buttons[i], shows_other and action.other_text or action.text
+		if action.id == id and button.text ~= text then
+			button:setText(text)
+			UIManager:setDirty(self, function()
+				return "ui", button.dimen
+			end)
+		end
+	end
 end
 
 function SmallMenu:getWindowBehind()
@@ -1449,6 +1540,9 @@ function Card.getStyles()
 		{ id = POPUP_STYLE_KOBO, text = _("Kobo") },
 		{ id = POPUP_STYLE_KINDLE, text = _("Kindle") },
 	}
+end
+function Card.hasStyle(style_id)
+	return POPUP_STYLE_LAYOUT[style_id] ~= nil
 end
 Card.STYLE_DEFAULT = POPUP_STYLE_DEFAULT
 Card.STYLE_KOBO = POPUP_STYLE_KOBO

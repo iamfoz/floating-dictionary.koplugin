@@ -3,6 +3,8 @@ cardhtml.lua -- turns an entry of a dictionary into the page that the card shows
 Nothing in here needs KOReader, so run_tests.lua can test it.
 --]]--
 
+local TextUtil = require("textutil")
+
 local CardHtml = {}
 
 function CardHtml.escape(text)
@@ -29,6 +31,13 @@ end
 function CardHtml.fromText(text)
 	text = tostring(text or ""):gsub("\r\n?", "\n"):gsub("\t", "    "):gsub("%s+$", "")
 	return newText(CardHtml.escape(text))
+end
+
+-- A sentence from a book, with one word of it in bold.
+function CardHtml.fromSentence(sentence, word)
+	return newText(TextUtil.mark(sentence, word, function(found)
+		return "<b>" .. CardHtml.escape(found) .. "</b>"
+	end, CardHtml.escape))
 end
 
 -- Takes the pronunciation out of the beginning of an entry, so that it can stand beside the headword. Only when it comes

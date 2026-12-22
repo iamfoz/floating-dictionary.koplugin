@@ -2,7 +2,6 @@
 -- to another one.
 return function(t)
     local plugin, WordReview, WordStore = t:plugin(), t:module("WordReview"), t:module("WordStore")
-    plugin.review_popup_stack = {}
     t:set("floatingdictionary_wordreview_on_open", true)
 
     local asked, text = {}, nil
@@ -16,9 +15,12 @@ return function(t)
         asked = {}
         WordReview:maybeShowReview(plugin, "open")
         t:wait(0.3)
-        local card = plugin.review_popup_stack[#plugin.review_popup_stack]
-        local word = card and (card.word or "?")
-        text = card and t:card_text(card)
+        if plugin.review_card and plugin.review_card.buttons.show_meaning then
+            t:tap_action("show_meaning")
+            t:wait(0.2)
+        end
+        local word = plugin.review_card and plugin.review_card.word
+        text = word and t:card_text()
         t:close_windows()
         return word, table.concat(asked, " ")
     end

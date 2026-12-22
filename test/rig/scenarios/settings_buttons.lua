@@ -60,15 +60,14 @@ return function(t)
     t:eq(on_card(), "nav_prev highlight wikipedia vocabulary translate ext:rig_one ext:rig_two nav_next",
         "the buttons of other plugins come last, before the arrow")
     menu = t:open_menu("Floating Dictionary", "Context menu", "Other plugins")
-    -- Vocabulary Builder has two buttons for its quiz.
-    t:eq(places(), "6. Forgot (shown), 7. Got it (shown), 8. One (shown), 9. Two (shown)", "their places")
-    t:tap_row(menu, "8. One")
-    for i = 7, 1, -1 do
+    t:eq(places(), "6. One (shown), 7. Two (shown)", "their places")
+    t:tap_row(menu, "6. One")
+    for i = 5, 1, -1 do
         t:tap_row(menu, "Move up: One")
         t:check(places():find(i .. ". One (shown)", 1, true), "up to place " .. i)
     end
     t:tap_row(menu, "Move up: One")
-    t:eq(places(), "1. One (shown), 7. Forgot (shown), 8. Got it (shown), 9. Two (shown)", "and no further")
+    t:eq(places(), "1. One (shown), 7. Two (shown)", "and no further")
     t:tap_row(menu, "Move down: One")
     t:tap_row(menu, "Move down: One")
     t:eq(on_card(), "nav_prev highlight ext:rig_one wikipedia vocabulary translate ext:rig_two nav_next",

@@ -3,17 +3,8 @@
 -- "Search" looks for the text as it is printed in the book, not for what the dictionaries were asked for. And it shows the
 -- places, even if the word was looked up in a window that lies over the book.
 return function(t)
-    local ui = t:ui()
-    local function search(text, name)
-        t:wait(0.6)
-        local form = t:top()
-        t:eq(form.getInputText and form:getInputText(), text, "the text as printed is in KOReader's form")
-        t:tap_text("^▷$")
-        t:wait(0.8)
-        t:shot(name)
-    end
-
     if t.variant == "article" then
+        local ui = t:ui()
         ui.wikipedia:showDict("Article", { { dict = "Wikipedia EN", word = "Article", definition = ("river "):rep(700), lang = "en" } })
         t:wait(0.6)
         local window = t:top()
@@ -22,16 +13,18 @@ return function(t)
         t:wait(0.6)
         t:eq(t:card_word(), "river", "the card is open over the article")
         t:tap_action("search_book")
-        search("river", "found")
+        t:wait(1)
+        t:shot("found")
         t:check(ui.search.search_dialog and not require("ui/uimanager"):isWidgetShown(window), "nothing hides the places in the book")
         return
     end
 
-    ui = t:load("words")(t).open_book({
+    local ui = t:load("words")(t).open_book({
         "Tom told the boys that he couldn’t care less about them.", "He saw the river—which was high—again. He couldn’t.",
         "The (deep) “river”, he said.",
     })
-    ui.search.current_search_type = { flags = 0, regex = false } -- as before v2026.07.1: "couldn't" does not find "couldn’t"
+    ui.search.default_search_type = { flags = 0, regex = false } -- as before v2026.07.1: "couldn't" does not find "couldn’t"
+    ui.search.current_search_type = ui.search.default_search_type
     for _, case in ipairs({
         { "couldn", "t", "couldn’t" },
         { "that", "less", "that he couldn’t care less" },
@@ -40,14 +33,15 @@ return function(t)
     }) do
         local first, last = t:word_box(case[1]), t:word_box(case[2], case[4])
         t:hold_drag(first, { x = last.x + last.w - 3, y = last.y + last.h / 2 })
-        t:wait(0.8)
+        t:wait(0.6)
         if t.variant == "card" then
             t:tap_action("search_book")
         else
-            t:tap_text("^Search$")
+            t:tap(t:small_menu().buttons[1].dimen)
         end
-        search(case[3], case[1])
-        t:check(ui.search.search_dialog and t:is_marked(first), "and is found in the book")
+        t:wait(1)
+        t:eq(ui.search.last_search_text, case[3], "the text as printed")
+        t:check(ui.search.search_dialog and t:is_marked(first), "is found in the book")
         t:close_windows()
         t:wait(0.4)
     end

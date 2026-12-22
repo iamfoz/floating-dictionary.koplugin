@@ -419,17 +419,8 @@ end
 WordReview.SETTING_ENABLED_ON_OPEN = "floatingdictionary_wordreview_on_open"
 WordReview.SETTING_ENABLED_ON_RESUME = "floatingdictionary_wordreview_on_resume"
 
--- Where review words are allowed to come from. Three independent modes:
---   "saved"  -- only words the user explicitly added via the small
---              selection menu's "Save for review" button (see
---              main.lua:addSelectionToWordReview / recordLookup below).
---   "random" -- only random headwords pulled from the installed
---              dictionaries (pickFallbackWord), same as this feature's
---              original behavior.
---   "both"   -- try the user's saved words first, falling back to a random
---              headword when there's nothing saved yet for this book.
--- Defaults to "both" so the feature still shows something useful before the
--- user has manually saved any word.
+-- Where the words come from: "saved" for those that the reader saved in this book, "random" for any word of the
+-- dictionaries, "both" for a random one when there is no saved one.
 WordReview.SETTING_REVIEW_SOURCE_MODE = "floatingdictionary_wordreview_source_mode"
 WordReview.SOURCE_MODE_SAVED = "saved"
 WordReview.SOURCE_MODE_RANDOM = "random"
@@ -446,7 +437,7 @@ function WordReview:getReviewSourceMode()
 	if type(saved) == "string" and VALID_SOURCE_MODES[saved] then
 		return saved
 	end
-	return self.SOURCE_MODE_BOTH
+	return self.SOURCE_MODE_SAVED
 end
 
 function WordReview:setReviewSourceMode(mode)
@@ -507,7 +498,7 @@ function WordReview:genMenu(plugin)
 	-- offering choices that would silently do nothing. This is the only
 	-- place this choice can be made -- never as an interactive prompt at
 	-- save time -- so saving a word always stays a single, uninterrupted
-	-- tap (see main.lua:addSelectionToWordReview).
+	-- tap (see main.lua:saveWord).
 	table.insert(items, {
 		text_func = function()
 			if not plugin:hasVocabBuilder() then
@@ -815,8 +806,8 @@ function WordReview:pickFallbackWord(plugin)
 	return nil
 end
 
--- The word to review now, as { word = "..." }, or nil if there is none. The source
--- mode decides where it comes from: "saved" never falls back to a random word.
+-- The word to review now, or nil if there is none: a saved one as wordstore.lua has it, or only { word = "..." } for a
+-- random one. The source mode decides where it comes from: "saved" never falls back to a random word.
 function WordReview:pickWordToReview(plugin)
 	local mode = self:getReviewSourceMode()
 
@@ -838,26 +829,12 @@ end
 -- Triggering the review popup on book open
 -------------------------------------------------------------------------------
 
--- Called from main.lua's onReaderReady and onResume. Looks up the chosen
--- review word through the normal dictionary machinery and, on success,
--- shows it using the plugin's existing floating popup -- with the
--- breadcrumb replaced by a left-aligned "Word to review" title (see
--- main.lua:showReviewPopup).
---
--- `trigger` identifies which event asked for this: "open" (book just
--- opened) or "resume" (device just woke up). Each has its own independent
--- on/off setting, so the two can be enabled separately, together, or not at
--- all -- this is the single place that decides whether to actually proceed,
--- based on whichever one fired.
+-- Shows the card with a word to review, if there is one and the reader wants it.
+-- trigger: "open" when a book has been opened, "resume" when the device has woken up
 function WordReview:maybeShowReview(plugin, trigger)
-	if trigger == "resume" then
-		if not self:isEnabledOnResume() then
-			return
-		end
-	else
-		if not self:isEnabledOnOpen() then
-			return
-		end
+	local is_wanted = trigger == "resume" and self:isEnabledOnResume() or trigger == "open" and self:isEnabledOnOpen()
+	if not is_wanted then
+		return
 	end
 
 	-- A random word may turn out to have no entry. Then another one, but not for
@@ -874,7 +851,8 @@ function WordReview:maybeShowReview(plugin, trigger)
 			entries = { { word = choice.word, dict = "", definition = text, no_result = true } }
 		end
 		if entries then
-			plugin:showReviewPopup(choice.word, entries)
+			-- Only a word that the reader has met before is worth a question.
+			plugin:showReviewCard(choice, entries, choice.book and 0 or 1)
 			return
 		end
 	end

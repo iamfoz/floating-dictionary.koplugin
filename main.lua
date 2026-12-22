@@ -2,6 +2,7 @@ local Device = require("device")
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
+local DictQuickLookup = require("ui/widget/dictquicklookup")
 local Font = require("ui/font")
 local FontList = require("fontlist")
 local InfoMessage = require("ui/widget/infomessage")
@@ -12,6 +13,7 @@ local TextWidget = require("ui/widget/textwidget")
 local Event = require("ui/event")
 local util = require("util")
 local T = require("ffi/util").template
+local time = require("ui/time")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local lfs = require("libs/libkoreader-lfs")
@@ -21,9 +23,9 @@ local userpatch = require("userpatch")
 -- The plugin's own modules. KOReader keeps the modules of all plugins in one
 -- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
 -- without looking at theirs, and theirs are put back afterwards.
-local L10n, TextUtil, CardHtml, Card, PluginButtons, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
+local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
 do
-	local names = { "l10n", "textutil", "cardhtml", "card", "pluginbuttons", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordreview", "floatingdictionary_about" }
+	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordreview", "floatingdictionary_about" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil
@@ -33,7 +35,10 @@ do
 	-- The dictionary card and the small menu, and the page that shows an entry.
 	CardHtml = require("cardhtml")
 	Card = require("card")
-	-- What other plugins add to KOReader's dictionary window.
+	-- The entries of a look-up in a list, and what to do without a dictionary.
+	EntryMenu = require("entrymenu")
+	LookupHelp = require("lookuphelp")
+	-- The buttons that other plugins add to KOReader's dictionary window.
 	PluginButtons = require("pluginbuttons")
 	-- The extra highlight styles, their settings and their menu.
 	HighlightStyles = require("highlightstyles")
@@ -61,9 +66,7 @@ local SETTING_ANIMATIONS_ENABLED = "floatingdictionary_animations_enabled"
 
 -- There is a new FloatingDictionary instance for every book, but the patches to
 -- KOReader's dictionary are installed once per run of KOReader. What they need is
--- kept here.
---
--- See patchFastDict().
+-- kept here, see patchFastDict().
 local fastdict_shared = {
 	engine = nil,
 	orig_rawSdcv = nil,
@@ -164,7 +167,7 @@ local CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
 -- query). Stored as a plain array of dictionary display names (the same
 -- strings KOReader reports in result.dict), most-preferred first. See
 -- getDictionaryOrderSetting/moveDictionaryInOrder/genDictionaryOrderMenu and
--- buildPreviewResults below.
+-- sortEntries below.
 local SETTING_DICTIONARY_ORDER = "floatingdictionary_dictionary_order"
 local SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
 -- Smart Highlight: when enabled, a 2+ word selection is silently turned into
@@ -258,14 +261,7 @@ local ACTION_EXTERNAL = "external_plugins"
 -- "kind" marks the few entries that aren't plain toggleable dictionary
 -- actions: the dictionary-navigation arrows and the external-plugins group
 -- each need special handling when the footer is actually built.
--- ACTION_VOCABULARY now drives the unified "Save for review" button: saving
--- always records the word in this book's own Word Review list, and --
--- transparently, as part of that same save -- also mirrors it into the
--- Vocabulary Builder plugin whenever that plugin is installed (see
--- FloatingDictionary:addSelectionToWordReview below). There is deliberately
--- no separate "Add to vocabulary builder" button anymore: from the user's
--- perspective there is only one save action, and it always ends up in both
--- places at once instead of forcing a choice between them.
+-- ACTION_VOCABULARY is "Save": see saveWord().
 local ACTIONS = {
 	{ id = ACTION_NAV_PREV, kind = "nav_prev" },
 	{ id = ACTION_HIGHLIGHT },
@@ -350,7 +346,7 @@ nameActions()
 -- more than that in settings, they must also choose which 5 (and in what
 -- order) actually show. Enforced strictly both in the settings menu (the
 -- UI refuses to enable a 6th) and again when the Small Menu itself is
--- rendered (see showFloatingActionMenuForSelection).
+-- rendered (see showSmallMenu).
 local SMALL_MENU_MAX_BUTTONS = 5
 -- Default ids reuse the real ACTIONS ids (ACTION_HIGHLIGHT, ACTION_VOCABULARY,
 -- ...), exactly like every other small-menu candidate coming from ACTIONS --
@@ -410,39 +406,57 @@ local function copyTable(value, seen)
 	return copy
 end
 
+-- The place of an item in a list, or 1.
+local function indexOf(list, item)
+	for i, other in ipairs(list) do
+		if other == item then
+			return i
+		end
+	end
+	return 1
+end
+
+-- To become larger, when two fingers are spread on it, KOReader's dictionary window looks its word up once more, for a new
+-- window that has not started yet.
+local function isWindowGrowing()
+	local request = DictQuickLookup.temp_large_window_request
+	return request ~= nil and request.dict_index ~= nil
+end
+
+-- Whether KOReader's own dictionary window is open.
+local function isDictionaryWindowOpen()
+	if isWindowGrowing() then
+		return true
+	end
+	for _, window in ipairs(DictQuickLookup.window_list) do
+		if not window.is_wiki then
+			return true
+		end
+	end
+	return false
+end
+
 -- Plugin lifecycle -----------------------------------------------------------
 
 function FloatingDictionary:init()
 	self.enabled = self:isPreviewEnabled()
-	self.current_popup = nil -- kept for backwards compatibility; always mirrors the stack's top
-	self.popup_stack = {} -- ordered list of currently shown preview cards, bottom to top
+	self.current_popup = nil -- the card on the screen
 	self.original_showDict = nil
 	self.patched_dictionary = nil
-	self.opening_original_popup = false
-	self.native_dict_popup_active = false
-	self.native_dict_popup_count = 0
 	self.selection_snapshot = nil
-	self.close_review_popup = nil
+	self.review_card = nil
 	self._suspended = false
 	self.pending_word_review_task = nil
-	self.action_menu_popup = nil -- currently shown small menu (Highlight/Add Note card for a phrase selection), if any
+	self.action_menu_popup = nil -- the small menu, while it is open
 
-	-- Cascade state: ordered list of frames { word, results, boxes, link,
-	-- dict_close_callback } representing the trail of lookups in the current
-	-- session, plus the dict_self/anchor decided by the *root* lookup (reused
-	-- for every cascaded step so the card doesn't jump top/bottom mid-trail).
+	-- See "The look-up session" below.
 	self.cascade_history = {}
-	self.cascade_anchor_top = false
-	self.cascade_dict_self = nil
-	self.pending_cascade_step = false -- set true right before triggering a lookup from a held/selected word inside a popup, so showPreview treats it as a cascade push instead of a fresh root lookup
-
-	-- Word review: guards against onReaderReady firing more than once for
-	-- the same book-open (KOReader can, in some flows, re-fire ready events,
-	-- e.g. after certain settings changes). Only onReaderReady checks/sets
-	-- this -- onResume deliberately ignores it, since the requested behavior
-	-- there is "show the popup every single time the device wakes up",
-	-- however many times that happens during one reading session.
-	self.word_review_shown_for_this_book = false
+	self.cascade_anchor_top = false -- whether the cards of the session stand above the selected text
+	self.cascade_dict_self = nil -- KOReader's ReaderDictionary
+	self.pending_cascade_step = false -- a word in the definition is being looked up: the answer goes on with the session
+	self.saves = {} -- [word] = what "Save" did in this session, see getSave()
+	self.sent_to_vocab_builder = {} -- [word] = true if Vocabulary Builder got it in this session
+	self.entry_menu = nil -- what a tap on the heading has opened
 
 	if self.ui and self.ui.menu then
 		self.ui.menu:registerToMainMenu(self)
@@ -476,28 +490,20 @@ function FloatingDictionary:onSaveSettings()
 	HighlightStyles.onSaveSettings(self.ui)
 end
 
--- Fired once by KOReader after a document has finished loading and the
--- reader UI is fully ready. This -- not onShowingReader or page-turn events
--- -- is the single correct hook for "just opened this book": it fires
--- exactly once per open (including re-opening a book that was just closed),
--- and never fires again on ordinary page turns or while reading, which is
--- exactly the behavior requested for the review popup.
+-- KOReader also loads the book that is open once more by itself, after a change of the font size for example.
+local reloaded_file
+
+function FloatingDictionary:onPreserveCurrentSession()
+	reloaded_file = self.ui.document and self.ui.document.file
+end
+
+-- Fired when a book has been opened and its first page is ready.
 function FloatingDictionary:onReaderReady()
-	if self.word_review_shown_for_this_book then
-		return
-	end
-	self.word_review_shown_for_this_book = true
-	local is_reload = self.reloaded_file == self.ui.document.file
-	FloatingDictionary.reloaded_file = nil
+	local is_reload = reloaded_file == self.ui.document.file
+	reloaded_file = nil
 	if not is_reload then
 		self:scheduleWordReview(false)
 	end
-end
-
--- KOReader also loads the book that is open once more by itself, after a change of the font size for example. That makes
--- a new instance of this plugin, so the file is kept in the class.
-function FloatingDictionary:onPreserveCurrentSession()
-	FloatingDictionary.reloaded_file = self.ui.document and self.ui.document.file
 end
 
 -- Fired by KOReader every time the device wakes up. Unlike onReaderReady this
@@ -538,9 +544,7 @@ function FloatingDictionary:closeEverything()
 		UIManager:unschedule(self.pending_word_review_task)
 		self.pending_word_review_task = nil
 	end
-	if self.close_review_popup then
-		self.close_review_popup()
-	end
+	self:closeReviewCard()
 	if #self.cascade_history > 0 then
 		self:popCard()
 	else
@@ -1434,15 +1438,12 @@ function FloatingDictionary:setActionVisible(action_id, visible)
 	G_reader_settings:saveSetting(SETTING_VISIBLE_ACTIONS, saved)
 end
 
--- Buttons registered by other plugins, exposed as dynamic footer actions so
--- they get the same order / show-hide / custom text / custom icon controls
--- as the built-in buttons. The plugins are asked without a lookup context (no
--- word), and once more when a settings menu opens (asks_again). A button that
--- is only offered for certain words joins the list when it is first seen.
+-- The buttons of other plugins, as actions with the id "ext:<key>": they get the same settings as the plugin's own.
+-- The plugins are asked without any look-up here. A button that is only offered for certain words joins the list when it
+-- is seen for the first time.
 function FloatingDictionary:getExternalActions(asks_again)
 	if asks_again or not self._ext_actions then
 		self._ext_actions = self._ext_actions or {}
-		self._ext_actions_by_id = self._ext_actions_by_id or {}
 		local entry = { dict = "Lorem ipsum", word = "lorem", definition = "ipsum" }
 		local fields = { ui = self.ui, word = entry.word, results = { entry }, dict_index = 1 }
 		self:addExternalActions(PluginButtons.find(PluginButtons.newWindow(fields, entry, function() end), true))
@@ -1453,9 +1454,9 @@ end
 function FloatingDictionary:addExternalActions(buttons)
 	for _, button in ipairs(buttons) do
 		local id = "ext:" .. button.key
-		if not self._ext_actions_by_id[id] then
-			local action = { id = id, label = button.name, short_label = button.name, kind = "external_button" }
-			self._ext_actions_by_id[id] = action
+		if not button.is_transient and not self._ext_actions[id] then
+			local action = { id = id, label = button.name, short_label = button.label, kind = "external_button" }
+			self._ext_actions[id] = action
 			table.insert(self._ext_actions, action)
 		end
 	end
@@ -1496,17 +1497,15 @@ function FloatingDictionary:getActionById(action_id)
 	if action then
 		return action
 	end
-	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
-		self:getExternalActions()
-		return self._ext_actions_by_id and self._ext_actions_by_id[action_id] or nil
+	if FloatingDictionary.isExternalActionId(action_id) then
+		return self:getExternalActions()[action_id]
 	end
 	-- Small selection-menu actions (ids "sm_*") live in their own registry
 	-- (SMALL_MENU_ACTION_BY_ID), separate from the footer's ACTION_BY_ID --
 	-- see the comment above SMALL_MENU_ACTIONS. Without this branch, every
 	-- caller that resolves a small-menu id through this same function
-	-- (showFloatingActionMenuForSelection, genSmallMenuButtonsMenu, ...)
-	-- always got nil back for "sm_*" ids, which made
-	-- showFloatingActionMenuForSelection build zero actions and refuse to
+	-- (showSmallMenu, genSmallMenuButtonsMenu, ...) always got nil back for
+	-- "sm_*" ids, which made showSmallMenu build zero actions and refuse to
 	-- show the small menu at all, regardless of the user's settings.
 	local small_menu_action = SMALL_MENU_ACTION_BY_ID[action_id]
 	if small_menu_action then
@@ -1530,16 +1529,14 @@ function FloatingDictionary:getActionOrderSetting()
 	-- position anchor now: where it sat (default: just before "Next result",
 	-- or wherever an older saved order had it) is where newly discovered
 	-- external buttons are inserted the first time. A saved one that is not
-	-- there keeps its place: its plugin may be switched off for a while.
-	self:getExternalActions()
-
+	-- known keeps its place: it may only be offered for certain words.
 	local seen = {}
 	local order = {}
 	local ext_insert_pos
 	for _, action_id in ipairs(saved) do
 		if action_id == ACTION_EXTERNAL then
 			ext_insert_pos = ext_insert_pos or (#order + 1)
-		elseif (ACTION_BY_ID[action_id] or tostring(action_id):sub(1, 4) == "ext:") and not seen[action_id] then
+		elseif (ACTION_BY_ID[action_id] or FloatingDictionary.isExternalActionId(action_id)) and not seen[action_id] then
 			seen[action_id] = true
 			table.insert(order, action_id)
 		end
@@ -1562,7 +1559,7 @@ function FloatingDictionary:getActionOrderSetting()
 			end
 		end
 	end
-	for _, action in ipairs(self._ext_actions or {}) do
+	for _, action in ipairs(self:getExternalActions()) do
 		if not seen[action.id] then
 			seen[action.id] = true
 			table.insert(order, pos, action.id)
@@ -1589,6 +1586,10 @@ function FloatingDictionary:getOrderedActions()
 		end
 	end
 	return ordered
+end
+
+function FloatingDictionary.isExternalActionId(id)
+	return type(id) == "string" and id:sub(1, 4) == "ext:"
 end
 
 -- Swaps action_id with its neighbor in the given direction (-1 = up/earlier,
@@ -1821,8 +1822,7 @@ function FloatingDictionary:genSmallMenuButtonsMenu()
 			end
 		end
 
-		self:getExternalActions()
-		for __, action in ipairs(self._ext_actions or {}) do
+		for __, action in ipairs(self:getExternalActions()) do
 			if not seen[action.id] then
 				seen[action.id] = true
 				table.insert(candidates, {
@@ -1973,7 +1973,6 @@ function FloatingDictionary:genOtherPluginsMenu()
 		separator = true,
 	})
 
-	self:getExternalActions()
 	local orderable = {}
 	-- Their places on the card, where they can stand between its own buttons. "Move up" and "Move down" take a button past
 	-- one of those at each tap, but not past those of the card's own that are hidden: that would show nowhere.
@@ -2487,10 +2486,8 @@ function FloatingDictionary:armAssistantHighlightCleanup(dict_self, has_ended)
 	return true
 end
 
--- Runs a button from another plugin, tapped in the dictionary card. Closes
--- the small menu (and any dictionary cards) immediately, runs the plugin's
--- own callback unchanged, and makes sure the original word's highlight is
--- removed once that plugin's window is closed again.
+-- Runs a button of another plugin that was tapped on the card. That closes the card. The word in the book stays selected,
+-- as the plugin may need it, until the window that the plugin opens is closed again.
 function FloatingDictionary:runExternalButtonCallback(dict_self, button)
 	-- Widgets already on screen: whatever appears after the callback and is
 	-- not in this set belongs to the external plugin.
@@ -2501,8 +2498,7 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, button)
 		end
 	end
 
-	-- Small menu (and the dictionary cards) vanish right away.
-	local has_ended = self:closeAllCards()
+	local has_ended = self:closeSession()
 
 	local waits_for_assistant = self:isAssistantButtonId(button.key)
 		and self:armAssistantHighlightCleanup(dict_self, has_ended)
@@ -2555,8 +2551,8 @@ function FloatingDictionary:armExternalHighlightCleanup(dict_self, before, has_e
 				local result = w.onCloseWidget and w:onCloseWidget(...)
 				pending = pending - 1
 				if pending == 0 then
-					-- Perhaps it was only a "please wait" message. One that goes away
-					-- by itself may do so long before the real window opens.
+					-- Perhaps it was only a "please wait" message. One that goes away by itself may do so long before
+					-- the real window opens.
 					attempts = w.timeout and 8 or 2
 					UIManager:scheduleIn(0.25, poll)
 				end
@@ -2617,13 +2613,12 @@ function FloatingDictionary:mirrorWordToVocabBuilder(word, selected)
 	end
 
 	-- It reads the sentence from the current selection, which can belong to
-	-- another word (see addSelectionToWordReview) or be gone by now.
+	-- another word by now, or be gone.
 	local highlight = self.ui.highlight
 	local current = highlight and highlight.selected_text
 	if highlight then
 		highlight.selected_text = selected
 	end
-	local n_windows = #UIManager._window_stack
 	local book_title = (self.ui.doc_props and self.ui.doc_props.display_title) or _("Dictionary lookup")
 	local ok, err = pcall(function()
 		self.ui:handleEvent(Event:new("WordLookedUp", word, book_title, true)) -- is_manual: true
@@ -2633,12 +2628,8 @@ function FloatingDictionary:mirrorWordToVocabBuilder(word, selected)
 	end
 	if not ok then
 		logger.warn("FloatingDictionary: mirroring word to vocabulary builder failed:", err)
-		return false
 	end
-	-- For a word it already has, it opens a window with that entry instead of
-	-- saving it (since v2025.10).
-	local has_it_already = #UIManager._window_stack > n_windows
-	return not has_it_already, has_it_already
+	return ok
 end
 
 -- Where a "Save for review" action stores the word: this plugin's own Word
@@ -2712,11 +2703,32 @@ function FloatingDictionary:getVisibleActions()
 	return visible
 end
 
+-- An icon that is named after its button, such as "highlight.svg", in a folder "icons" of the plugin. Nobody has to choose it.
+function FloatingDictionary:getNamedIcon(action_id)
+	for __, name in ipairs({ action_id, "floatingdictionary." .. action_id }) do
+		for __, extension in ipairs({ ".svg", ".png" }) do
+			local file = self.path .. "/icons/" .. name .. extension
+			if fileExists(file) then
+				return file
+			end
+		end
+	end
+end
+
 -- What stands on the button for an action: the icon or the text that the reader chose for it, or else its name. If the
 -- row is too narrow for the names, an icon can take their place, or a shorter name in the tab row of the Kindle style.
-function FloatingDictionary:newButton(action, is_tab)
-	local icon, text = self:getActionCustomIcon(action.id), self:getActionCustomLabel(action.id)
-	if icon then
+-- step, entry: what the card shows, see "The look-up session". is_saved: only used in here.
+function FloatingDictionary:newButton(action, is_tab, step, entry, is_saved)
+	local icon = self:getActionCustomIcon(action.id) or self:getNamedIcon(action.id)
+	local text = self:getActionCustomLabel(action.id)
+	if action.id == ACTION_VOCABULARY and is_saved == nil then
+		is_saved = self:getSave(self:getWordToSave(step, entry)) ~= nil
+		local button = self:newButton(action, is_tab, step, entry, is_saved)
+		button.other_state = self:newButton(action, is_tab, step, entry, not is_saved)
+		return button
+	elseif is_saved then
+		return { id = action.id, label = icon and "✓" or text and text .. " ✓" or _("Saved ✓"), short_label = "✓" }
+	elseif icon then
 		return { id = action.id, icon_file = icon, icon_first = true }
 	elseif text then
 		return { id = action.id, label = text }
@@ -3003,51 +3015,48 @@ function FloatingDictionary:genActionCustomIconMenu(action_id)
 	return items
 end
 
--- Cascade stack helpers -------------------------------------------------
--- These operate on self.popup_stack / self.cascade_history, which are kept
--- in lockstep: popup_stack[i] is always the card currently showing
--- cascade_history[i]. self.current_popup is kept pointing at the top of the
--- stack purely for backwards compatibility with older code paths.
+-- The look-up session ---------------------------------------------------------
+-- A look-up in the book begins a session, and a word looked up in the definition goes on with it.
+-- self.cascade_history holds its steps, and self.current_popup is the card of the last one; there is never more than one
+-- card on the screen. A step:
+--   word, results, link   what KOReader's showDict() was called with
+--   dict_close_callback   for KOReader or a plugin that wants to know when the look-up is over, or nil
+--   entries, index        the results that the card pages through, and the number of the one that it shows
+--   start_at              the page of that entry, see Card.start_at
+--   selected, boxes       the selection in the book, and where it is on the screen
 
--- Closes and removes the single topmost card, without touching anything
--- below it (which is already alive and simply becomes visible again).
--- Returns the cascade_history frame that was removed, if any.
-function FloatingDictionary:closeStackTop()
-	local stack = self.popup_stack
-	if not stack or #stack == 0 then
-		-- Nothing left in popup_stack to animate/close (e.g. this card was
-		-- already hidden earlier by hideOlderStackCards when a newer cascade
-		-- step was shown on top of it). Still pop the matching cascade_history
-		-- frame so the two stay in lockstep, but skip the animation/close of
-		-- an already-gone widget: animating a widget that isn't actually the
-		-- current top of UIManager's window stack corrupts its repaint state
-		-- and is what was causing the freeze/crash when returning via the
-		-- breadcrumb.
-		local frame = table.remove(self.cascade_history)
-		if frame and frame.dict_close_callback then
-			pcall(frame.dict_close_callback)
-		end
-		return frame
+function FloatingDictionary:closeCard(is_animated)
+	local card = self.current_popup
+	self.current_popup = nil
+	if card and is_animated then
+		FloatingDictAnim.animateClose(card, true)
+	elseif card then
+		UIManager:close(card)
 	end
-
-	local popup = table.remove(stack)
-	pcall(function()
-		FloatingDictAnim.animateClose(popup, true)
-	end)
-	self.current_popup = stack[#stack]
-
-	local frame = table.remove(self.cascade_history)
-	if frame and frame.dict_close_callback then
-		pcall(frame.dict_close_callback)
-	end
-	return frame
 end
 
--- Closes the small menu (Highlight/Add Note card for a phrase
--- selection), if one is currently shown. Idempotent/safe to call when none
--- is open. Kept separate from the dictionary popup_stack machinery (it's
--- never pushed onto/popped off that stack, and never counted as a cascade
--- frame) since it's a sibling card, not part of the dictionary cascade.
+-- Closes the card and the small menu, and forgets the steps. The word stays selected in the book, as some actions still
+-- need it; endLookup() ends that. Returns what is to be called then: a function that tells those who wait for the end of
+-- one of the look-ups.
+function FloatingDictionary:closeSession()
+	if self.entry_menu and UIManager:isWidgetShown(self.entry_menu) then
+		UIManager:close(self.entry_menu)
+	end
+	self.entry_menu = nil
+	self:closeActionMenu()
+	self:closeCard(true)
+	local steps = self.cascade_history
+	self.cascade_history = {}
+	self.pending_cascade_step = false
+	return function()
+		for i = #steps, 1, -1 do
+			if steps[i].dict_close_callback then
+				pcall(steps[i].dict_close_callback)
+			end
+		end
+	end
+end
+
 function FloatingDictionary:closeActionMenu()
 	if self.action_menu_popup then
 		local popup = self.action_menu_popup
@@ -3058,11 +3067,7 @@ function FloatingDictionary:closeActionMenu()
 	end
 end
 
--- Moves the small action menu back to the very top of the window stack, if
--- it's currently showing, so it keeps receiving the taps meant for it instead
--- of ending up buried under a dictionary card shown or rebuilt afterwards.
--- UIManager:show always adds an entry, even for a widget that is already
--- shown, so the old entry has to go first or the menu would be painted twice.
+-- A new card comes up on top of the small menu, where the menu would not get any taps.
 function FloatingDictionary:keepActionMenuOnTop()
 	local menu, card = self.action_menu_popup, self.current_popup
 	if not menu then
@@ -3087,37 +3092,9 @@ function FloatingDictionary:keepActionMenuOnTop()
 	end
 end
 
--- Closes the small menu and every card, and forgets the trail. The word stays
--- selected in the book, as some actions still need it; endLookup() ends that.
--- Returns what is to be called then: a function that tells those who wait for
--- the end of one of the lookups, and does so only once.
-function FloatingDictionary:closeAllCards()
-	self:closeActionMenu()
-	local frames = self.cascade_history
-	self.cascade_history = {}
-	self.pending_cascade_step = false
-	while self.popup_stack and #self.popup_stack > 0 do
-		self:closeStackTop()
-	end
-	return function()
-		while #frames > 0 do
-			local frame = table.remove(frames)
-			if frame.dict_close_callback then
-				pcall(frame.dict_close_callback)
-			end
-		end
-	end
-end
-
--- Dismisses the whole cascade (tap-outside/swipe/Back on the topmost card):
--- closes every card in the stack and ends the lookup session, clearing the
--- book highlight/selection tied to the root lookup.
+-- Ends the session: a tap beside the card, a swipe or Back.
 function FloatingDictionary:popCard()
-	local dict_self = self.cascade_dict_self
-	local has_ended = self:closeAllCards()
-	self.cascade_dict_self = nil
-	self:endLookup(dict_self, has_ended)
-
+	self:endLookup(self.cascade_dict_self, self:closeSession())
 	return true
 end
 
@@ -3143,26 +3120,6 @@ function FloatingDictionary:restartSelection(ges)
 	return true
 end
 
--- To become larger, when two fingers are spread on it, KOReader's dictionary
--- window looks its word up once more, for a new window that has not started yet.
-local function isWindowGrowing()
-	local request = require("ui/widget/dictquicklookup").temp_large_window_request
-	return request ~= nil and request.dict_index ~= nil
-end
-
--- Whether KOReader's own dictionary window is open.
-function FloatingDictionary:isDictionaryWindowOpen()
-	if isWindowGrowing() then
-		return true
-	end
-	for _i, window in ipairs(require("ui/widget/dictquicklookup").window_list) do
-		if not window.is_wiki then
-			return true
-		end
-	end
-	return false
-end
-
 -- Dictionary interception ----------------------------------------------------
 
 function FloatingDictionary:patchDictionary()
@@ -3184,83 +3141,42 @@ function FloatingDictionary:patchDictionary()
 
 	dictionary.showDict = function(dict_self, word, results, boxes, link, dict_close_callback)
 		plugin.enabled = plugin:isPreviewEnabled()
+		if not plugin.pending_cascade_step then
+			plugin.saves, plugin.sent_to_vocab_builder = {}, {}
+		end
 
-		-- The example that shows how KOReader's own buttons are arranged ("Test button layout").
-		if results and results[1] and results[1].dict == require("gettext")("Layout preview") then
+		-- Nothing to show, or the example that shows how KOReader's own buttons are arranged ("Test button layout").
+		if not results or not results[1] or results[1].dict == require("gettext")("Layout preview") then
 			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
 		end
 
-		-- Kobo-style selection interception ------------------------------
-		--
-		-- KOReader always routes a hold-release selection through the
-		-- dictionary lookup machinery first (see ReaderHighlight:lookup /
-		-- onHoldRelease upstream), regardless of whether the user selected
-		-- one word or a whole sentence -- it's only here, once showDict is
-		-- called, that this plugin gets a reliable look at what was
-		-- actually selected. That makes showDict the correct interception
-		-- point to show the Highlight/Add Note card: a single-word (or
-		-- single-compound-word) selection still opens the definition
-		-- exactly as before, but now *also* gets the Highlight/Add Note
-		-- card alongside it, same as a multi-word phrase does.
-		--
-		-- This check runs *before* the "floating dictionary enabled" and
-		-- "no results" checks below, on purpose: the small menu
-		-- (isSmallMenuEnabled) is its own independent on/off switch from
-		-- the floating dictionary card (isPreviewEnabled), so it must fire
-		-- even when the floating dictionary itself is turned off, or when a
-		-- multi-word phrase has no matching dictionary headword at all
-		-- (results is nil/empty).
-		--
-		-- For a word that was typed, or picked in a footnote or an article, there
-		-- is nothing to highlight or annotate, but the word can be saved or
-		-- translated. The same goes for a word in KOReader's own window while the
-		-- card is turned off. A word in a definition on the card has the buttons
-		-- of the card.
-		--
-		-- Shown right after the card or KOReader's window, which it has to stand
-		-- beside, and not any later: a tap may have closed the look-up by then.
+		-- The small menu has a switch of its own, so it also stands beside KOReader's window while the card is turned off.
+		-- For a word that was typed, or picked in a footnote or an article, there is nothing to highlight or annotate, but
+		-- the word can be saved or translated. A word in a definition on the card has the buttons of the card.
+		local has_window = isDictionaryWindowOpen()
 		local has_small_menu = plugin:isSmallMenuEnabled() and not plugin.pending_cascade_step
-			and not isWindowGrowing() and not (plugin.enabled and plugin:isDictionaryWindowOpen())
-		local function addSmallMenu(...)
-			if has_small_menu then
-				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
+			and not isWindowGrowing() and not (plugin.enabled and has_window)
+
+		if not plugin.enabled or has_window then -- what is looked up in KOReader's window stays there
+			plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
+		else
+			if not plugin.pending_cascade_step then -- otherwise it is still the one of the first step
+				plugin:rememberSelection(dict_self, word)
 			end
-			return ...
+			dict_self:dismissLookupInfo()
+			plugin:showPreview(dict_self, word, results, boxes, link, dict_close_callback)
+
+			-- A tap made out of impatience during a long look-up is not meant for the card. KOReader does the same.
+			local started_at = dict_self._lookup_start_time
+			if started_at and not results.lookup_cancelled
+				and time.now() - started_at > dict_self.quick_dismiss_before_delay then
+				Device.input:inhibitInputUntil(true)
+			end
 		end
-
-		if not plugin.enabled or plugin.opening_original_popup then
-			return addSmallMenu(plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback))
+		if has_small_menu then
+			plugin:showSmallMenu(dict_self, plugin.enabled and plugin.cascade_history[1]
+				or plugin:newLookup(dict_self, word, boxes, results))
 		end
-
-		-- No dictionary match for what is (now confirmed) a single-word/
-		-- single-token selection: nothing for the floating preview to show,
-		-- fall back to KOReader's normal handling (which will show its own
-		-- "not found" message or a suggestion list, as appropriate).
-		if not results or not results[1] then
-			return addSmallMenu(plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback))
-		end
-
-		-- Word review history is now recorded ONLY from the small selection
-		-- menu's dedicated "Save for review" button (see
-		-- addSelectionToWordReview / showFloatingActionMenuForSelection
-		-- below), never automatically here on every real lookup.
-
-		if plugin.native_dict_popup_active then
-			local wrapped_close_callback = plugin:beginNativeDictionaryPopup(dict_close_callback)
-			return plugin.original_showDict(dict_self, word, results, boxes, link, wrapped_close_callback)
-		end
-
-		if not plugin.pending_cascade_step then -- otherwise it is still the one of the first step
-			plugin:rememberSelection(dict_self, word)
-		end
-
-		if dict_self.dismissLookupInfo then
-			pcall(function()
-				dict_self:dismissLookupInfo()
-			end)
-		end
-
-		return addSmallMenu(plugin:showPreview(dict_self, word, results, boxes, link, dict_close_callback))
 	end
 
 	dictionary._floatingdictionary_patched = true
@@ -3289,20 +3205,6 @@ end
 -- root phrase selection -- also falls straight through to
 -- original_onHoldRelease unchanged, so none of that existing behavior is
 -- affected by this patch.
--- Monotonic clock in seconds, used to time how long the final hold of a
--- text selection lasted (see patchHoldRelease / issue #16).
-local ok_time_mod, time_mod = pcall(require, "ui/time")
-local function getMonotonicSeconds()
-	if ok_time_mod and time_mod and time_mod.now and time_mod.to_s then
-		return time_mod.to_s(time_mod.now())
-	end
-	local ok_socket, socket = pcall(require, "socket")
-	if ok_socket and socket and socket.gettime then
-		return socket.gettime()
-	end
-	return os.time()
-end
-
 -- Same threshold KOReader itself uses for a "long final hold"
 -- (Settings -> Taps and gestures -> Long-press interval / highlight_long_hold_threshold_s).
 local function getLongHoldThresholdSeconds()
@@ -3354,7 +3256,7 @@ function FloatingDictionary:patchHoldRelease()
 				if clear then
 					plugin.hold_timer_started_at = nil
 				else
-					plugin.hold_timer_started_at = getMonotonicSeconds()
+					plugin.hold_timer_started_at = time.now()
 				end
 				return original_resetHoldTimer(hl_self, clear, ...)
 			end
@@ -3378,7 +3280,7 @@ function FloatingDictionary:patchHoldRelease()
 			and TextUtil.countWords(hl_self.selected_text.text) > 1 then
 			-- Read before anything clears the hold timer.
 			local long_final_hold = hl_self.long_hold_reached or plugin.hold_timer_started_at
-				and getMonotonicSeconds() - plugin.hold_timer_started_at >= getLongHoldThresholdSeconds()
+				and time.now() - plugin.hold_timer_started_at >= time.s(getLongHoldThresholdSeconds())
 			if not long_final_hold then
 				hl_self:_resetHoldTimer(true) -- as the original does first
 				return plugin:createSmartHighlight(hl_self)
@@ -3446,7 +3348,7 @@ end
 
 -- Where KOReader's dictionary window is going to be painted. KOReader has a function for that, which takes x for y when
 -- the window is in the middle of the screen.
-function FloatingDictionary.getDictionaryWindowArea(window)
+local function getDictionaryWindowArea(window)
 	local area = window:getInitialVisibleArea()
 	if window.align == "center" then
 		area.x = window.region.x + math.floor((window.region.w - area.w) / 2)
@@ -3455,210 +3357,107 @@ function FloatingDictionary.getDictionaryWindowArea(window)
 	return area
 end
 
--- Shows the small menu, the "Highlight / Add Note" card for a phrase
--- selection, beside the selected text and the window with the definition,
--- which is open already, so that both are visible together. Both buttons
--- call directly into this plugin's own existing highlightSelection/
--- addNoteForSelection helpers, which in turn call KOReader's native
--- ReaderHighlight:showHighlightPrompt / ReaderHighlight:addNote -- no
--- highlight/note logic of its own is reimplemented here.
---
--- dict_self is the ReaderDictionary instance showDict was called on (used
--- only to reach dismissLookupInfo / the shared highlight instance, exactly
--- like the rest of this file); dict_close_callback is not called from here:
--- the card, or KOReader's window, stays open beside this menu and tells when
--- the lookup has ended.
-function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
-	-- Snapshot the live selection now, same as the normal dictionary flow
-	-- does a little further down showDict: by the time the user actually
-	-- taps a button on this card, KOReader may already have cleared the
-	-- live highlight.selected_text (e.g. once the dictionary popup below it
-	-- opens/closes), so highlightSelection/addNoteForSelection restore from
-	-- this snapshot via restoreSelection rather than relying on it still
-	-- being live.
+-- A look-up while the card is turned off, like a step of the session.
+function FloatingDictionary:newLookup(dict_self, word, boxes, results)
+	-- KOReader may have forgotten the selection when a button is tapped.
 	local snapshot = self:rememberSelection(dict_self, word)
 	local selected = snapshot and snapshot.selected_text
-
-	-- Replace any action menu already on screen (e.g. from a previous
-	-- selection) rather than stacking a second one.
-	self:closeActionMenu()
-
-	local plugin = self
-
-	local lookup = {
+	return {
 		word = word,
 		text = self:getPrintedText(dict_self, word, selected),
+		results = results,
+		entries = self:sortEntries(results, word),
+		index = 1,
 		selected = selected,
 		highlight = dict_self.highlight,
-		results = results,
 		boxes = boxes,
 	}
-	-- The step of the card, which knows the entry that it shows by now.
-	lookup.frame = #self.popup_stack > 0 and self.cascade_history[1] or lookup
-	local plugin_buttons = self:findPluginButtons(dict_self, lookup.frame)
+end
 
-	-- Buttons shown are entirely user-configurable (up to
-	-- SMALL_MENU_MAX_BUTTONS, in the user's chosen order) -- see
-	-- genSmallMenuButtonsMenu / getSmallMenuButtonIds. Every candidate is a
-	-- native KOReader action; none of them are reimplemented here, this just
-	-- wires each configured id to the plugin's existing handler.
-	--
-	-- results/boxes are threaded through to runSmallMenuAction so external
-	-- plugin buttons (ext:* ids) can be dispatched correctly: without the
-	-- full dict context available, an external button had no way to run its
-	-- own callback here and would silently do nothing. Ids are also
-	-- de-duplicated and re-capped at SMALL_MENU_MAX_BUTTONS on this side of
-	-- the boundary (the settings menu already enforces it, but a saved
-	-- table from an earlier version or a hand-edited setting must not be
-	-- able to sneak past the real render path).
-	local actions = {}
-	local seen_ids = {}
-	local function add_action(action_id)
-		if seen_ids[action_id] then
-			return
-		end
-		if #actions >= SMALL_MENU_MAX_BUTTONS then
-			return
-		end
-		local spec = self:getActionById(action_id)
-		if not spec then
-			return
-		end
-		-- The other plugin may not offer its button for this word, or the reader
-		-- may have turned off "Show buttons from other plugins".
-		local plugin_button = plugin_buttons[action_id]
-		if spec.kind == "external_button" and not plugin_button then
-			return
-		end
-		seen_ids[action_id] = true
-		-- Buttons from other plugins show the user's own Button Text when one
-		-- is set (see genSmallMenuButtonsMenu > Other plugins); only the
-		-- visible text changes, never the id or the action it runs.
-		local button_text = spec.short_label or spec.label
-		if plugin_button then
-			button_text = self:getSmallMenuCustomLabel(action_id) or plugin_button.label
-		end
-		table.insert(actions, {
-			text = button_text,
-			disabled = plugin_button and plugin_button.is_disabled
-				or not selected and (action_id == ACTION_HIGHLIGHT or action_id == SMALL_MENU_ACTION_ADD_NOTE),
-			callback = function()
-				plugin:runSmallMenuAction(action_id, dict_self, lookup)
-			end,
-		})
-	end
+-- The small menu beside the word that was looked up, with the buttons that the reader chose for it. The card is open
+-- already, or KOReader's own window if the card is turned off.
+-- lookup: the first step of the session, or what newLookup() makes
+function FloatingDictionary:showSmallMenu(dict_self, lookup)
+	self:closeActionMenu()
 
-	for _, action_id in ipairs(self:getSmallMenuButtonIds()) do
-		add_action(action_id)
-	end
-
-	local is_useful = false
-	for _i, action in ipairs(actions) do
-		is_useful = is_useful or not action.disabled
+	local from_plugins = self:findPluginButtons(dict_self, lookup)
+	local actions, is_useful = {}, false
+	for __, id in ipairs(self:getSmallMenuButtonIds()) do
+		local action, button = self:getActionById(id), from_plugins[id]
+		if button or action.kind ~= "external_button" then
+			local is_disabled = button and button.is_disabled
+				or not lookup.selected and (id == ACTION_HIGHLIGHT or id == SMALL_MENU_ACTION_ADD_NOTE)
+			is_useful = is_useful or not is_disabled
+			table.insert(actions, {
+				id = id,
+				text = button and (self:getSmallMenuCustomLabel(id) or button.label) or action.short_label or action.label,
+				other_text = id == ACTION_VOCABULARY and _("Saved ✓") or nil,
+				disabled = is_disabled,
+				callback = function()
+					self:runSmallMenuAction(id, dict_self, lookup)
+				end,
+			})
+		end
 	end
 	if not is_useful then
-		return false
+		return
 	end
 
 	local window = dict_self.dict_window -- KOReader's
-	local popup = Card.SmallMenu:new({
-		plugin = plugin,
-		boxes = boxes,
+	self.action_menu_popup = Card.SmallMenu:new({
+		plugin = self,
+		lookup = lookup,
+		boxes = lookup.boxes,
 		neighbour = self.current_popup and self.current_popup.area
-			or window and UIManager:isWidgetShown(window) and self.getDictionaryWindowArea(window) or nil,
+			or window and UIManager:isWidgetShown(window) and getDictionaryWindowArea(window) or nil,
 		actions = actions,
-		-- Same visual configuration the dictionary card itself reads --
-		-- border thickness/color, font family, font size -- so both stay
-		-- perfectly in sync with no separate settings of their own.
 		style_id = self:getPopupStyle(),
 		border_thickness = self:getPopupBorderThickness(),
 		border_color = self:getPopupBorderColor(),
 		font_size = self:getPopupFontSize(),
 		close_callback = function()
-			plugin.action_menu_popup = nil
+			self.action_menu_popup = nil
 		end,
 	})
-
-	self.action_menu_popup = popup
-
-	pcall(function()
-		FloatingDictAnim.animateShow(popup, false)
-	end)
-
-	return true
+	FloatingDictAnim.animateShow(self.action_menu_popup, false)
+	self:updateSaveButtons()
 end
 
--- Dispatches a small-menu button tap to the plugin's existing native-action
--- handlers. Kept as one place so genSmallMenuButtonsMenu's ids and this
--- dispatch never drift apart, and so showFloatingActionMenuForSelection
--- above doesn't need one hardcoded closure per possible action.
---
--- action_id can come from any of the three sources the small menu is built
--- from (see genSmallMenuButtonsMenu): a plain text-button id from ACTIONS
--- (e.g. ACTION_WIKIPEDIA, ACTION_TRANSLATE, ACTION_VOCABULARY,
--- ACTION_SEARCH_BOOK), a small-menu-only id from SMALL_MENU_ACTIONS
--- ("sm_*"), or an external-plugin id ("ext:*"). This function must handle
--- all three -- previously it compared against SMALL_MENU_ACTION_WIKIPEDIA /
--- SMALL_MENU_ACTION_TRANSLATE / SMALL_MENU_ACTION_WORD_REVIEW /
--- SMALL_MENU_ACTION_SEARCH_BOOK constants which were never defined
--- anywhere (nil), so every one of those branches was dead code and the
--- small menu's Wikipedia/Translate/Save/Search taps silently did nothing
--- (the small menu just closed and the underlying dictionary popup was left
--- in a stale, half-active state -- the "stuck small menu" symptom).
+-- A button of the small menu. The menu closes, but for "Save". The card beside it stays open, but for a search.
 function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
-	local word = lookup.word
-	-- Wikipedia / Translate need a working connection, same as runAction
-	-- above: don't close the small action menu until NetworkMgr:runWhenOnline
-	-- confirms we're actually online, so declining the "connect to wifi?"
-	-- prompt leaves the menu open instead of vanishing with nothing to show.
-	if action_id == ACTION_WIKIPEDIA then
-		local NetworkMgr = require("ui/network/manager")
-		NetworkMgr:runWhenOnline(function()
+	local step = self.cascade_history[1] or lookup -- the card may show another entry by now
+	if action_id == ACTION_VOCABULARY then
+		return self:toggleSaved(self:getWordToSave(step, step.entries[step.index]), lookup.selected)
+	elseif action_id == ACTION_WIKIPEDIA or action_id == ACTION_TRANSLATE then
+		-- If there is no connection and the reader does not want one, the menu stays as it is.
+		require("ui/network/manager"):runWhenOnline(function()
 			self:closeActionMenu()
-			self:lookupWikipedia(dict_self, lookup.text, lookup.boxes)
-		end)
-		return true
-	elseif action_id == ACTION_TRANSLATE then
-		local NetworkMgr = require("ui/network/manager")
-		NetworkMgr:runWhenOnline(function()
-			self:closeActionMenu()
-			-- Keep the selection/highlight state around: translating
-			-- doesn't consume the selection, and the translation viewer is
-			-- a separate popup layered on top, same reasoning as the
-			-- footer's own ACTION_TRANSLATE handling in runAction.
-			self:translateText(lookup.text)
+			if action_id == ACTION_WIKIPEDIA then
+				self:lookupWikipedia(dict_self, lookup.text, lookup.boxes)
+			else
+				self:translateText(lookup.text)
+			end
 		end)
 		return true
 	end
 
-	-- External buttons registered by other dictionary plugins (ids of the
-	-- form "ext:<key>"). The card stays open and ends the look-up itself, so
-	-- the word stays selected for the other plugin until then.
-	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
-		self:closeActionMenu()
-		-- Asked again, as the card may show another entry by now.
-		local button = self:findPluginButtons(dict_self, lookup.frame)[action_id]
+	self:closeActionMenu()
+	if FloatingDictionary.isExternalActionId(action_id) then
+		local button = self:findPluginButtons(dict_self, step)[action_id]
 		if button and not button.is_disabled then
 			local ok, err = pcall(button.callback)
 			if not ok then
 				logger.warn("FloatingDictionary: external small-menu button failed:", err)
 			end
 		end
-		return true
-	end
-
-	self:closeActionMenu()
-
-	if action_id == ACTION_HIGHLIGHT then
+	elseif action_id == ACTION_HIGHLIGHT then
 		-- Do not clear the selection before highlighting -- ReaderHighlight
 		-- needs the original selected_text/hold_pos to create the annotation.
 		return self:highlightSelection(dict_self)
 	elseif action_id == SMALL_MENU_ACTION_ADD_NOTE then
 		return self:addNoteForSelection(dict_self)
-	elseif action_id == ACTION_VOCABULARY then
-		return self:addSelectionToWordReview(self:getResolvedLookupWord(lookup), lookup.selected)
 	elseif action_id == ACTION_SEARCH_BOOK then
-		return self:searchBook(dict_self, lookup.text, self:closeAllCards())
+		return self:searchBook(dict_self, lookup.text)
 	end
 
 	return true
@@ -3685,74 +3484,100 @@ function FloatingDictionary:getSelectionContext(selected)
 	return TextUtil.sentence(before, selected.text, after, 300), selected.text
 end
 
--- Manually saves one word, sending it to this book's Word Review list (see
--- wordreview.lua), the Vocabulary Builder plugin's own database (see
--- mirrorWordToVocabBuilder), or both, according to the user's configured
--- save destination (see FloatingDictionary:getSaveDestination above -- set
--- only via the settings menu, e.g. WordReview:genMenu's "Save destination"
--- entry, never asked interactively here). This is the ONLY save action
--- exposed anywhere in the UI (small menu's "Save" button, footer's "Save
--- for review" button); which store(s) it actually reaches depends solely on
--- that setting.
---
--- `selected` is KOReader's selected text when the word was selected in the book:
--- its sentence is saved with it. A word that was typed or picked in a definition
--- has none.
-function FloatingDictionary:addSelectionToWordReview(word, selected)
-	word = trim(word or "")
+-- Saves a word where the reader wants it ("Save destination" in the menu): for Word Review, in Vocabulary Builder, or in
+-- both. selected: KOReader's selected text if the word was selected in the book, to save its sentence as well.
+-- Returns what getSave() returns, or nil if it failed; and a message, if there is something to say about it.
+function FloatingDictionary:saveWord(word, selected)
+	local destination = self:getSaveDestination()
+	if selected and self.ui.paging then
+		-- KOReader looks for the sentence in the page of the last long-press. This makes it the page of the word, which can
+		-- come from the menu of a highlight.
+		pcall(self.ui.document.getWordFromPosition, self.ui.document, selected.pos0)
+	end
+	local undo
+	if destination ~= SAVE_DESTINATION_VOCAB_BUILDER then
+		-- Without its sentence, the word is still worth saving.
+		local ok, context, context_word = pcall(self.getSelectionContext, self, selected)
+		if not ok then
+			logger.warn("FloatingDictionary: no sentence for the saved word:", context)
+			context, context_word = nil, nil
+		end
+		ok, undo = pcall(WordStore.add, self.ui, word, context, context_word)
+		if not ok then
+			logger.warn("FloatingDictionary: could not save the word:", undo)
+			undo = nil
+		end
+	end
+	-- It has no function to remove a word from outside. So when the reader changes their mind twice, it has the word
+	-- already, and would ask what to do with it.
+	local is_in_vocab_builder = self.sent_to_vocab_builder[word]
+	if destination ~= SAVE_DESTINATION_WORD_REVIEW and not is_in_vocab_builder then
+		is_in_vocab_builder = self:mirrorWordToVocabBuilder(word, selected)
+		self.sent_to_vocab_builder[word] = is_in_vocab_builder
+	end
+
+	if not undo and not is_in_vocab_builder then
+		return nil, _("Could not save word for review.")
+	end
+	return {
+		is_for_review = undo ~= nil,
+		take_back = function()
+			if undo and not undo() then
+				return false, _("The change could not be saved.")
+			elseif undo and WordStore.has(self.ui, word) then
+				return true, _("It stays on your list, as it was before.")
+			end
+			return undo ~= nil, is_in_vocab_builder and _("Vocabulary Builder keeps the word until you delete it there.")
+		end,
+	}, not undo and destination ~= SAVE_DESTINATION_VOCAB_BUILDER
+		and T(_("Added \"%1\" to Vocabulary Builder. Word Review could not save it."), word)
+end
+
+-- What "Save" did with a word since the look-up began, or nil: the reader may have deleted the word from the list since.
+-- take_back: undoes it, and returns whether it is undone, and a message if there is something to say about it.
+-- is_for_review: whether Word Review has the word.
+function FloatingDictionary:getSave(word)
+	local save = self.saves[word]
+	if save and save.is_for_review and not WordStore.has(self.ui, word) then
+		self.saves[word], save = nil, nil
+	end
+	return save
+end
+
+-- "Save" on the card and in the small menu. The button then says that the word is saved, and a second tap takes it back.
+function FloatingDictionary:toggleSaved(word, selected)
 	if word == "" then
 		return self:notify(_("Nothing to save."))
 	end
-
-	if selected and selected.pos0 and self.ui.paging then
-		-- KOReader looks for the sentence in the page of the last long-press. This
-		-- makes it the page of a highlight that was tapped.
-		pcall(self.ui.document.getWordFromPosition, self.ui.document, selected.pos0)
+	local save, message = self:getSave(word), nil
+	if save then
+		local is_undone
+		is_undone, message = save.take_back()
+		self.saves[word] = not is_undone and save or nil
+	else
+		self.saves[word], message = self:saveWord(word, selected)
 	end
-
-	local destination = self:getSaveDestination()
-	local want_word_review = destination ~= SAVE_DESTINATION_VOCAB_BUILDER
-	local want_vocab_builder = destination ~= SAVE_DESTINATION_WORD_REVIEW
-
-	local saved_to_word_review = false
-	if want_word_review then
-		local ok, result = pcall(function()
-			-- Without the sentence, the word is still worth saving.
-			local ok_context, context, context_word = pcall(self.getSelectionContext, self, selected)
-			if not ok_context then
-				logger.warn("FloatingDictionary: no context for the saved word:", context)
-				context, context_word = nil, nil
-			end
-			return WordStore.add(self.ui, word, context, context_word)
-		end)
-		if not ok then
-			logger.warn("FloatingDictionary: addSelectionToWordReview failed:", result)
-		end
-		saved_to_word_review = ok and result
+	self:updateSaveButtons()
+	if message then
+		self:notify(message)
 	end
+	return true
+end
 
-	-- An absent or failing Vocabulary Builder never turns a successful Word
-	-- Review save into an error for the user.
-	local saved_to_vocab_builder, has_it_already = false, false
-	if want_vocab_builder then
-		saved_to_vocab_builder, has_it_already = self:mirrorWordToVocabBuilder(word, selected)
+function FloatingDictionary:updateSaveButtons()
+	local card, menu = self.current_popup, self.action_menu_popup
+	local step = self.cascade_history[#self.cascade_history] or menu and menu.lookup
+	if not step then
+		return
 	end
-
-	if not saved_to_word_review and not saved_to_vocab_builder then
-		return has_it_already or self:notify(_("Could not save word for review."))
+	local entry = step.entries[step.index]
+	if card then
+		local is_tab = card.kindle_tabs ~= nil
+		card:updateButton(self:newButton(self:getActionById(ACTION_VOCABULARY), is_tab, step, entry))
 	end
-
-	-- A single combined notification, worded to match exactly what landed
-	-- where, since from the user's point of view this is one save action.
-	if saved_to_word_review and saved_to_vocab_builder then
-		return self:notify(T(_("Added \"%1\" to Word Review and Vocabulary Builder."), word))
-	elseif saved_to_vocab_builder and want_word_review then
-		return self:notify(T(_("Added \"%1\" to Vocabulary Builder. Word Review could not save it."), word))
-	elseif saved_to_vocab_builder then
-		return self:notify(T(_("Added \"%1\" to Vocabulary Builder."), word))
+	if menu then
+		menu:updateButton(ACTION_VOCABULARY, self:getSave(self:getWordToSave(step, entry)) ~= nil)
 	end
-
-	return self:notify(T(_("Added \"%1\" to Word Review."), word))
 end
 
 -- "Add Note" counterpart to the existing highlightSelection above: restores
@@ -3763,24 +3588,8 @@ end
 -- storage) whether it was reached from there or from this card.
 function FloatingDictionary:addNoteForSelection(dict_self)
 	local highlight = self:restoreSelection(dict_self)
-
-	if not highlight then
-		return self:notify(_("No selection to annotate."))
-	end
-
-	if not highlight.selected_text
-		and highlight.hold_pos
-		and type(highlight.highlightFromHoldPos) == "function" then
-		pcall(function()
-			highlight:highlightFromHoldPos()
-		end)
-	end
-
-	if not (highlight.selected_text and highlight.selected_text.pos0 and highlight.selected_text.pos1) then
-		return self:notify(_("No selection to annotate."))
-	end
-
-	if type(highlight.addNote) ~= "function" then
+	local selected = highlight and highlight.selected_text
+	if not (selected and selected.pos0 and selected.pos1 and highlight.addNote) then
 		return self:notify(_("No selection to annotate."))
 	end
 
@@ -3795,60 +3604,12 @@ function FloatingDictionary:addNoteForSelection(dict_self)
 			-- KOReader may first ask for the style, and needs the selection for that. Up to v2025.10 it never asks.
 			self.selection_in_use = highlight.showHighlightPrompt and highlight.selected_text
 		end)
-
-		self.selection_snapshot = nil
+		self:forgetSelection()
 
 		if not ok then
 			logger.warn("FloatingDictionary: addNoteForSelection failed:", err)
 		end
 	end)
-
-	return true
-end
-
-function FloatingDictionary:beginNativeDictionaryPopup(dict_close_callback)
-	self.native_dict_popup_count = (self.native_dict_popup_count or 0) + 1
-	self.native_dict_popup_active = true
-
-	local plugin = self
-	local closed = false
-
-	return function(...)
-		if not closed then
-			closed = true
-			plugin.native_dict_popup_count = math.max(0, (plugin.native_dict_popup_count or 1) - 1)
-			plugin.native_dict_popup_active = plugin.native_dict_popup_count > 0
-		end
-
-		if dict_close_callback then
-			return dict_close_callback(...)
-		end
-	end
-end
-
-function FloatingDictionary:resetNativeDictionaryPopupGuard()
-	self.native_dict_popup_count = 0
-	self.native_dict_popup_active = false
-end
-
-function FloatingDictionary:showOriginalDictionaryPopup(dict_self, word, results, boxes, link, dict_close_callback)
-	if not self.original_showDict then
-		return true
-	end
-
-	self.opening_original_popup = true
-	local wrapped_close_callback = self:beginNativeDictionaryPopup(dict_close_callback)
-
-	local ok, err = pcall(function()
-		self.original_showDict(dict_self, word, results, boxes, link, wrapped_close_callback)
-	end)
-
-	self.opening_original_popup = false
-
-	if not ok then
-		self:resetNativeDictionaryPopupGuard()
-		logger.warn("FloatingDictionary: failed to open original dictionary popup:", err)
-	end
 
 	return true
 end
@@ -3883,74 +3644,26 @@ function FloatingDictionary:getPrintedText(dict_self, word, selected)
 	return TextUtil.trimPunctuation((text:gsub("%s+", " ")))
 end
 
--- A search in the book ends the look-up. KOReader's windows would hide the places that are found, and take their marks
--- away when they are closed.
-function FloatingDictionary:searchBook(dict_self, search_text, dict_close_callback)
-	require("ui/widget/dictquicklookup"):onHoldClose(true) -- all of them, without touching the selection
-	self:endLookup(dict_self, dict_close_callback)
-	return self:showSearchDialog(search_text)
-end
-
-function FloatingDictionary:showSearchDialog(search_text)
-	search_text = trim(search_text)
-	if search_text == "" then
+-- Marks the text everywhere in the book, with KOReader's bar of arrows for going from one place to the next, or lists the
+-- places, if the reader has chosen that for KOReader's own search. The magnifier on the bar opens the form for the search.
+-- This ends the look-up. Windows of KOReader's would hide the places, and take the marks away when they are closed.
+function FloatingDictionary:searchBook(dict_self, text)
+	local has_ended = self:closeSession()
+	DictQuickLookup:onHoldClose(true) -- all of them, without touching the selection
+	self:endLookup(dict_self, has_ended)
+	local search = self.ui.search
+	local ticked, usual = search.current_search_type or {}, search.default_search_type or {}
+	if text == "" then
 		return true
+	elseif search.whole_words or search.case_insensitive == false or search.use_regex -- up to v2025
+		or ticked.flags ~= usual.flags or ticked.regex ~= usual.regex then
+		-- A search from outside the form would take away what the reader has ticked there.
+		search:onShowFulltextSearchInput(text)
+	else
+		search:searchText(text)
 	end
-
-	local function openSearchInput()
-		if self.ui and self.ui.search and type(self.ui.search.onShowFulltextSearchInput) == "function" then
-			local ok, err = pcall(function()
-				self.ui.search:onShowFulltextSearchInput(search_text)
-			end)
-			if ok then
-				return true
-			end
-			logger.warn("FloatingDictionary: direct search input failed:", err)
-		end
-
-		if self.ui and self.ui.handleEvent then
-			local ok, err = pcall(function()
-				self.ui:handleEvent(Event:new("ShowFulltextSearchInput", search_text))
-			end)
-			if ok then
-				return true
-			end
-			logger.warn("FloatingDictionary: search input event failed:", err)
-		end
-
-		if self.ui and self.ui.search and type(self.ui.search.searchText) == "function" then
-			local ok, err = pcall(function()
-				self.ui.search:searchText(search_text)
-			end)
-			if ok then
-				return true
-			end
-			logger.warn("FloatingDictionary: direct search execution failed:", err)
-		end
-
-		if self.ui and self.ui.handleEvent then
-			local ok, err = pcall(function()
-				self.ui:handleEvent(Event:new("ShowSearchDialog", search_text, 0, false, true))
-			end)
-			if not ok then
-				logger.warn("FloatingDictionary: search dialog fallback failed:", err)
-			end
-		end
-
-		return true
-	end
-
-	local ok = pcall(function()
-		UIManager:scheduleIn(0.05, openSearchInput)
-	end)
-
-	if not ok then
-		openSearchInput()
-	end
-
 	return true
 end
-
 
 function FloatingDictionary:getActiveHighlight(dict_self)
 	-- Depending on the KOReader path that opened the dictionary, the active
@@ -4055,6 +3768,18 @@ function FloatingDictionary:restoreSelection(dict_self)
 	return highlight
 end
 
+-- For when the selection has become a highlight. The card may still be open beside it, if that was done from the small
+-- menu: there is nothing left to do for its own "Highlight".
+function FloatingDictionary:forgetSelection()
+	self.selection_snapshot = nil
+	local card = self.current_popup
+	if card then
+		local button = self:newButton(self:getActionById(ACTION_HIGHLIGHT), card.kindle_tabs ~= nil)
+		button.disabled = true
+		card:updateButton(button)
+	end
+end
+
 -- KOReader's window for short messages has a single line, and cuts off what does not fit.
 function FloatingDictionary:notify(message)
 	local line = TextWidget:new({ text = message, face = Notification.face })
@@ -4067,20 +3792,8 @@ end
 
 function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
 	local highlight = self:restoreSelection(dict_self)
-
-	if not highlight then
-		return self:notify(_("No selection to highlight."))
-	end
-
-	if not highlight.selected_text
-		and highlight.hold_pos
-		and type(highlight.highlightFromHoldPos) == "function" then
-		pcall(function()
-			highlight:highlightFromHoldPos()
-		end)
-	end
-
-	if not (highlight.selected_text and highlight.selected_text.pos0 and highlight.selected_text.pos1) then
+	local selected = highlight and highlight.selected_text
+	if not (selected and selected.pos0 and selected.pos1) then
 		if dict_close_callback then
 			self:endLookup(dict_self, dict_close_callback)
 		end
@@ -4091,7 +3804,7 @@ function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
 		local ok, err = pcall(function()
 			if type(highlight.showHighlightPrompt) == "function" then
 				highlight:showHighlightPrompt(function(...)
-					self.selection_snapshot = nil
+					self:forgetSelection()
 					if dict_close_callback then
 						pcall(dict_close_callback, ...)
 					end
@@ -4102,7 +3815,7 @@ function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
 				if type(highlight.clear) == "function" then
 					highlight:clear()
 				end
-				self.selection_snapshot = nil
+				self:forgetSelection()
 				if dict_close_callback then
 					pcall(dict_close_callback, index)
 				end
@@ -4117,16 +3830,14 @@ function FloatingDictionary:highlightSelection(dict_self, dict_close_callback)
 	return true
 end
 
--- Opens the Wikipedia articles found for the card's word, in a window that leaves
--- the word in the book visible (boxes: its place on the screen). KOReader calls the
--- function given with its LookupWikipedia event when they are closed: the word
--- stays marked in the book until then.
+-- Opens the Wikipedia articles found for the card's word, in a window that leaves the selected word in the book visible
+-- (boxes: its place on the screen). KOReader calls the function given with its LookupWikipedia event when they are
+-- closed: the word stays marked in the book until then.
 function FloatingDictionary:lookupWikipedia(dict_self, search_text, boxes, dict_close_callback)
 	local function finish()
-		-- With the small menu the card is still open, or KOReader's window if the
-		-- card is turned off. Both end the lookup themselves, and their "Highlight"
-		-- needs the selection.
-		if #self.popup_stack == 0 and not self:isDictionaryWindowOpen() then
+		-- From the small menu, the card is still open, or KOReader's window if the card is turned off. Both end the lookup
+		-- themselves, and their "Highlight" needs the selection.
+		if not self.current_popup and not isDictionaryWindowOpen() then
 			self:endLookup(dict_self, dict_close_callback)
 		elseif dict_close_callback then
 			pcall(dict_close_callback)
@@ -4180,35 +3891,29 @@ function FloatingDictionary:translateText(search_text)
 	return true
 end
 
--- What other plugins offer for the entry on the screen: a list of buttons (see
--- pluginbuttons.lua), which has them by the id of their action as well.
--- frame: a step of cascade_history, or the like while the card is turned off.
-function FloatingDictionary:findPluginButtons(dict_self, frame)
+-- What other plugins offer for the entry that a step of the look-up shows: a list of buttons (see pluginbuttons.lua),
+-- which has them by the id of their action as well.
+function FloatingDictionary:findPluginButtons(dict_self, step)
 	if not self:isShowExternalButtonsEnabled() then
 		return {}
 	end
-
-	local native = UIManager:isWidgetShown(dict_self.dict_window) and dict_self.dict_window -- KOReader's
-	local index = frame.dict_index or native and native.dict_index or 1
-	local session = self.cascade_history
+	local entry, session = step.entries[step.index], self.cascade_history
 	local window = PluginButtons.newWindow({
 		ui = self.ui,
 		dialog = dict_self.dialog,
-		highlight = frame.highlight,
-		word = frame.word,
-		results = frame.results,
-		dict_index = index,
-		word_boxes = frame.boxes,
-		selected_link = frame.link,
-	}, frame.results and frame.results[index] or {}, function(no_clear)
-		if #self.popup_stack == 0 then
-			if native and UIManager:isWidgetShown(native) then
-				native:onClose(no_clear) -- the card is turned off
-			end
-		elseif self.cascade_history == session then
+		highlight = step.highlight,
+		word = step.word,
+		results = step.results,
+		dict_index = indexOf(step.results, entry),
+		word_boxes = step.boxes,
+		selected_link = step.link,
+	}, entry, function(no_clear)
+		if #session == 0 and UIManager:isWidgetShown(dict_self.dict_window) then
+			dict_self.dict_window:onClose(no_clear) -- the card is turned off
+		elseif #session > 0 and self.cascade_history == session then -- and not closed yet
 			if no_clear and self.ui.highlight then
 				self.ui.highlight.hold_pos = nil -- see runExternalButtonCallback
-				self:closeAllCards()()
+				self:closeSession()()
 			else
 				self:popCard()
 			end
@@ -4223,50 +3928,85 @@ function FloatingDictionary:findPluginButtons(dict_self, frame)
 	return buttons
 end
 
--- `lookup` is the card's step in cascade_history, `result` the entry it shows.
-function FloatingDictionary:runAction(action_id, dict_self, search_text, lookup, result)
-	-- The card that triggered this was already closed by onActionButton;
-	-- any cards still stacked underneath it are no longer needed either,
-	-- since choosing an action (Highlight, Wikipedia, Search, ...) ends the
-	-- whole lookup session.
-	local function proceed()
-		local dict_close_callback = self:closeAllCards()
-
-		if action_id == ACTION_HIGHLIGHT then
-			-- Do not clear the selection before highlighting. ReaderHighlight
-			-- needs the original selected_text/hold_pos to create the
-			-- annotation.
-			return self:highlightSelection(dict_self, dict_close_callback)
-		elseif action_id == ACTION_WIKIPEDIA then
-			return self:lookupWikipedia(dict_self, search_text, lookup.boxes, dict_close_callback)
-		elseif action_id == ACTION_VOCABULARY then
-			self:addSelectionToWordReview(self:getWordToSave(lookup, result), lookup.selected)
-			self:endLookup(dict_self, dict_close_callback)
-			return true
-		elseif action_id == ACTION_TRANSLATE then
-			self:endLookup(dict_self, dict_close_callback)
-			return self:translateText(search_text)
-		end
-
-		-- Default: fulltext search in the book.
-		return self:searchBook(dict_self, search_text, dict_close_callback)
+-- A button of the card. All of them close it, but "Save".
+function FloatingDictionary:runAction(action_id, step, entry)
+	local dict_self = self.cascade_dict_self
+	if action_id == ACTION_VOCABULARY then
+		return self:toggleSaved(self:getWordToSave(step, entry), step.selected)
+	elseif action_id == ACTION_SEARCH_BOOK then
+		return self:searchBook(dict_self, step.text)
 	end
 
-	-- Wikipedia and Translate are the only two actions here that need a
-	-- working connection. Gate them behind NetworkMgr:runWhenOnline so the
-	-- card (and any cards stacked under it) is only closed once the lookup
-	-- can actually happen. If wifi is off and the user says "no" to the
-	-- "connect to wifi?" prompt NetworkMgr shows, `proceed` above is simply
-	-- never called -- so this card stays open with the word still selected,
-	-- instead of closing while leaving the word marked with no dictionary
-	-- popup to show for it.
+	local function proceed()
+		local has_ended = self:closeSession()
+		if action_id == ACTION_HIGHLIGHT then
+			return self:highlightSelection(dict_self, has_ended)
+		elseif action_id == ACTION_WIKIPEDIA then
+			return self:lookupWikipedia(dict_self, step.text, step.boxes, has_ended)
+		end
+		self:endLookup(dict_self, has_ended)
+		return self:translateText(step.text)
+	end
+
 	if action_id == ACTION_WIKIPEDIA or action_id == ACTION_TRANSLATE then
-		local NetworkMgr = require("ui/network/manager")
-		NetworkMgr:runWhenOnline(proceed)
+		-- If there is no connection and the reader does not want one, the card stays as it is.
+		require("ui/network/manager"):runWhenOnline(proceed)
 		return true
 	end
-
 	return proceed()
+end
+
+-- The buttons of the card for one entry: those at the bottom; those in the tab row of the Kindle style, which has all of
+-- them but the arrows; and those that another plugin has for this look-up only.
+function FloatingDictionary:newCardButtons(step, entry)
+	local dict_self = self.cascade_dict_self
+	local tabs = self:getPopupStyle() == Card.STYLE_KINDLE and { { id = "dictionary", label = _("Dictionary"), active = true } } or nil
+	local at_bottom, transient = {}, {}
+	local from_plugins = self:findPluginButtons(dict_self, step)
+	local function newPluginButton(id, is_tab)
+		local found = from_plugins[id]
+		local button = found and self:newButton({ id = id, label = found.label }, is_tab, step, entry)
+		if button then
+			button.disabled = found.is_disabled
+			button.callback = function()
+				return self:runExternalButtonCallback(dict_self, found)
+			end
+		end
+		return button
+	end
+	for _, found in ipairs(from_plugins) do
+		if found.is_transient then
+			table.insert(transient, newPluginButton("ext:" .. found.key))
+		end
+	end
+	for _, action in ipairs(self:getVisibleActions()) do
+		local is_arrow = action.kind == "nav_prev" or action.kind == "nav_next"
+		local is_tab = tabs and not is_arrow
+		local button
+		if action.kind == "external_button" then
+			button = newPluginButton(action.id, is_tab) -- nil if it is not for this word
+		else
+			button = self:newButton(action, is_tab, step, entry)
+			button.callback = function()
+				if is_arrow then
+					return self:showEntry(step.index + (action.kind == "nav_next" and 1 or -1))
+				end
+				return self:runAction(action.id, step, entry)
+			end
+			if is_arrow then
+				button.disabled = #step.entries < 2
+			elseif action.id == ACTION_HIGHLIGHT then -- a word that was typed is nowhere to be highlighted
+				button.disabled = not (self.selection_snapshot and self.selection_snapshot.selected_text)
+			end
+		end
+		if button and not is_tab then
+			table.insert(at_bottom, button)
+		elseif button and not button.disabled then
+			table.insert(tabs, button)
+		end
+	end
+	table.insert(transient, step.help_button)
+	return at_bottom, tabs, transient
 end
 
 -- The names of the dictionaries that are switched on for this book, in the reader's order.
@@ -4327,8 +4067,6 @@ end
 -- A card for one entry, as the reader's settings want it. number and count: which of the entries it is. fields: where
 -- it stands, and what its buttons do.
 function FloatingDictionary:newCard(word, result, number, count, fields)
-	local style_id = self:getPopupStyle()
-	local font_family = Card.getFontFamily(self)
 	local definition, is_html = result.definition, result.is_html
 	if not definition or definition == "" then
 		definition, is_html = _("No definition."), false
@@ -4336,16 +4074,49 @@ function FloatingDictionary:newCard(word, result, number, count, fields)
 
 	local pronunciation
 	local html = is_html and definition or CardHtml.fromText(definition)
-	if is_html and style_id == Card.STYLE_KINDLE then
+	if is_html and self:getPopupStyle() == Card.STYLE_KINDLE then
 		pronunciation, html = CardHtml.takePronunciation(html)
 	end
-	local face_css, face = Card.getFontCss(font_family)
 
-	local card = {
-		word = trim((result.word or word or ""):gsub("%s+", " ")),
+	-- The reader sees when the entry is not for the very word that they asked for.
+	local headword, asked_word, note = trim((result.word or word or ""):gsub("%s+", " ")), trim((word or ""):gsub("%s+", " ")), nil
+	if result.no_result or TextUtil.hasWord(headword, asked_word) then
+		asked_word = nil
+	elseif result.is_similar_word and not TextUtil.sameBeginning(asked_word, headword) then
+		local chars = TextUtil.chars(asked_word)
+		local shown = #chars > 30 and table.concat(chars, "", 1, 30) .. "…" or asked_word
+		asked_word, note = nil, T(_("No entry for “%1”. Similar word:"), BD.wrap(shown))
+	end
+
+	local card = self:getPage(html, is_html and result.css, result.dictionary_resource_directory)
+	for name, value in pairs({
+		word = headword,
+		asked_word = asked_word,
+		is_similar_word = result.is_similar_word or not self:isSameWord(word, result),
+		note = note,
 		pronunciation = pronunciation and util.htmlEntitiesToUtf8(pronunciation),
-		counter = count > 1 and number .. "/" .. count or nil,
+		counter = number > 0 and count > 1 and number .. "/" .. count or nil,
 		dictionary_name = not result.no_result and result.dict ~= "" and result.dict or nil,
+		result_number = number,
+		result_count = count,
+		card_height_ratio = self:getCardHeightRatio(),
+		border_thickness = self:getPopupBorderThickness(),
+		border_color = self:getPopupBorderColor(),
+	}) do
+		card[name] = value
+	end
+	for name, value in pairs(fields) do
+		card[name] = value
+	end
+	return Card:new(card)
+end
+
+-- The text of an entry in the look that the reader has chosen, as Card.newPage() takes it.
+-- css, folder: the style sheet and the pictures of its dictionary, if it has any
+function FloatingDictionary:getPage(html, css, folder)
+	local style_id, font_family = self:getPopupStyle(), Card.getFontFamily(self)
+	local face_css, face = Card.getFontCss(font_family)
+	return {
 		html_body = html,
 		css = CardHtml.getCss({
 			face_css = face_css,
@@ -4354,75 +4125,48 @@ function FloatingDictionary:newCard(word, result, number, count, fields)
 			style_id = style_id,
 			justify = G_reader_settings:nilOrTrue("dict_justify"),
 			html = html,
-			css = is_html and result.css,
+			css = css,
 		}),
-		html_resource_directory = result.dictionary_resource_directory,
-		result_number = number,
-		result_count = count,
+		html_resource_directory = folder,
 		style_id = style_id,
 		font_family = font_family,
 		font_size = self:getPopupFontSize(),
-		card_height_ratio = self:getCardHeightRatio(),
-		border_thickness = self:getPopupBorderThickness(),
-		border_color = self:getPopupBorderColor(),
 	}
-	for name, value in pairs(fields) do
-		card[name] = value
-	end
-	return Card:new(card)
 end
 
-local function getResultCount(results)
-	if type(results) ~= "table" then
-		return 0
-	end
-	return #results
-end
-
--- The usable answers of a lookup, in the order the card pages through them: by
--- the rank of their dictionary (see getDictionaryRankMap) and, within one
--- dictionary, the entry for the word itself before entries that only list it as
--- a synonym ("the" also leads to "jukes, the").
-local function buildPreviewResults(results, word, rank_map)
-	local preview_results = {}
-
-	if type(results) ~= "table" then
-		return preview_results
-	end
-
+-- The results of a look-up that the card pages through: by the rank of their
+-- dictionary (see getDictionaryRankMap) and, within one dictionary, the entry for
+-- the word itself before entries that only list it as a synonym ("the" also leads
+-- to "jukes, the"). If no dictionary has the word, the one that says so.
+function FloatingDictionary:sortEntries(results, word)
+	local rank_map = self:getDictionaryRankMap()
 	local folded_word = TextUtil.foldCase(word)
-	for index, result in ipairs(results) do
-		-- "No result" placeholders would only add empty pages.
-		if not result.no_result then
-			table.insert(preview_results, {
-				result = result,
-				source_index = index,
-				rank = rank_map and rank_map[result.dict] or math.huge,
-				closeness = (result.word == word and 0)
-					or (TextUtil.foldCase(result.word) == folded_word and 1)
+	local items = {}
+	for index, entry in ipairs(results or {}) do
+		if not entry.no_result then
+			table.insert(items, {
+				entry = entry,
+				index = index,
+				rank = rank_map[entry.dict] or math.huge,
+				closeness = (entry.word == word and 0)
+					or (TextUtil.foldCase(entry.word) == folded_word and 1)
 					or 2,
 			})
 		end
 	end
-	table.sort(preview_results, function(a, b)
+	table.sort(items, function(a, b)
 		if a.rank ~= b.rank then
 			return a.rank < b.rank
 		elseif a.closeness ~= b.closeness then
 			return a.closeness < b.closeness
 		end
-		return a.source_index < b.source_index
+		return a.index < b.index
 	end)
-
-	-- When no dictionary matched, keep a single placeholder preview so the user
-	-- can still use the left action or open the original dictionary popup.
-	if #preview_results == 0 and results[1] then
-		table.insert(preview_results, {
-			result = results[1],
-			source_index = 1,
-		})
+	local entries = {}
+	for i, item in ipairs(items) do
+		entries[i] = item.entry
 	end
-
-	return preview_results
+	return #entries > 0 and entries or { results and results[1] }
 end
 
 -- Whether an entry is about the word that was looked up. When no dictionary has
@@ -4445,149 +4189,235 @@ function FloatingDictionary:isSameWord(word, result)
 	return false
 end
 
--- The word to save for a lookup: the headword of its entry ("river" for
--- "rivers"), as the dictionary writes it, so that a review finds the same entry
--- again; what was looked up when the entry is about another word.
-function FloatingDictionary:getWordToSave(lookup, result)
-	if result and result.word and self:isSameWord(lookup.word, result) then
+-- The word to save for a step of the look-up: the headword of its entry
+-- ("river" for "rivers"), as the dictionary writes it, so that a review finds
+-- the same entry again; what was looked up when the entry is about another word.
+function FloatingDictionary:getWordToSave(step, entry)
+	if entry and entry.word and self:isSameWord(step.word, entry) then
 		-- Some dictionaries number the words that are spelt alike: "light(1)", "light(2)".
-		local headword = trim((result.word:gsub("%s*%(%d+%)%s*$", "")))
+		local headword = trim((entry.word:gsub("%s*%(%d+%)%s*$", "")))
 		if headword ~= "" then
 			return headword
 		end
 	end
-	return lookup.text
+	return step.text
 end
 
--- The same for the small menu: from the entry that the card shows, or would show
--- first if it is turned off.
-function FloatingDictionary:getResolvedLookupWord(lookup)
-	local result = lookup.frame and lookup.frame.result
-	if not result then
-		local entries = buildPreviewResults(lookup.results, lookup.word, self:getDictionaryRankMap())
-		result = entries[1] and entries[1].result
-	end
-	return self:getWordToSave(lookup, result)
-end
-
-local function normalizeResultIndex(index, count)
-	if not count or count <= 0 then
-		return 1
-	end
-
-	index = tonumber(index) or 1
-
-	if index < 1 then
-		return count
-	elseif index > count then
-		return 1
-	end
-
-	return index
-end
-
-local function reorderResultsFromIndex(results, index)
-	local count = getResultCount(results)
-	if count <= 1 or index == 1 then
-		return results
-	end
-
-	local reordered = {}
-	for i = index, count do
-		table.insert(reordered, results[i])
-	end
-	for i = 1, index - 1 do
-		table.insert(reordered, results[i])
-	end
-	return reordered
-end
-
--- Entry point called by the patched ReaderDictionary:showDict, for *every*
--- lookup: the original one triggered by selecting/holding text in the book,
--- and any follow-up triggered by tapping a cross-reference link inside a
--- definition we're already showing (KOReader routes both through the same
--- showDict call; the follow-up case is recognizable because `link` is set
--- and a cascade is already in progress). We only decide here whether this
--- is a new root lookup or a continuation of the current cascade; the actual
--- popup construction lives in renderCascadeFrame() so a breadcrumb tap can
--- reuse it without re-running this decision.
+-- Shows the answer to a look-up in place of KOReader's window: called by the patched showDict (see patchDictionary) for
+-- a word in the book as well as for one in the definition on the card.
 function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, dict_close_callback)
-	-- Cascading is always on: any follow-up lookup stacks on top of the
-	-- previous one instead of just replacing it.
-	local is_cascade_step = self.pending_cascade_step and #self.cascade_history > 0
-	self.pending_cascade_step = false
-
-	-- A word picked inside an open definition has no selection boxes of its
-	-- own, and a link's box is relative to the definition, not the screen.
-	-- Reuse the previous card's boxes so the new one keeps exactly the
-	-- position the user's settings gave it.
-	local selected = self.selection_snapshot and self.selection_snapshot.selected_text
-	if is_cascade_step then
-		selected = nil -- in the book, but it is another word
-		local previous = self.cascade_history[#self.cascade_history]
-		if previous and previous.boxes then
-			boxes = previous.boxes
-		end
-	end
-
-	local frame = {
+	local step = {
 		word = word,
-		text = self:getPrintedText(dict_self, word, selected),
 		results = results,
-		boxes = boxes,
 		link = link,
-		selected = selected,
-		highlight = dict_self.highlight, -- KOReader drops it when a cross-reference is followed
 		dict_close_callback = dict_close_callback,
+		entries = self:sortEntries(results, word),
+		index = 1,
+		start_at = 0,
+		highlight = dict_self.highlight, -- KOReader's, if the word can be highlighted
 	}
-
-	if is_cascade_step then
-		-- Continuing an existing cascade: this new card stacks *on top of*
-		-- the one currently shown, which stays open underneath it (renderCascadeFrame
-		-- pushes rather than replaces). Don't touch popup_stack here.
-		table.insert(self.cascade_history, frame)
+	local steps = self.cascade_history
+	if self.pending_cascade_step and #steps > 0 then
+		self.pending_cascade_step = false
+		-- The card stays where it is: `boxes` can only be the place of a link in the definition. The small menu goes until
+		-- the reader comes back, because it is about the word in the book.
+		step.boxes = steps[#steps].boxes
+		steps[#steps].start_at = self.current_popup and self.current_popup:getPosition() or 0
+		if #steps == 1 then
+			steps[1].has_small_menu = self.action_menu_popup ~= nil
+		end
+		self:closeActionMenu()
 	else
-		-- Brand new (non-cascaded) lookup: close the whole stack and start
-		-- (or restart) the trail fresh. Its own selection boxes decide
-		-- top/bottom anchoring for the whole session.
-		self:closeAllCards()()
+		self:closeSession()()
 		if self.assistant_cleanup then -- its answer has never come, or is still open
 			self.assistant_cleanup.has_ended()
 			self.assistant_cleanup = nil
 		end
-		self.cascade_history = { frame }
+		steps = self.cascade_history
+		step.boxes = boxes
+		step.selected = self.selection_snapshot and self.selection_snapshot.selected_text
+		self.cascade_dict_self = dict_self
 		self.cascade_anchor_top = Card.hasMoreRoomAbove(boxes)
 	end
+	step.text = self:getPrintedText(dict_self, word, step.selected)
+	table.insert(steps, step)
+	if step.entries[1].no_result or step.entries[1].dict == "" then
+		self:addHelp(step)
+	end
+	return self:showStep(false)
+end
 
-	self.cascade_dict_self = dict_self
-	self:renderCascadeFrame()
+-- Nothing was found: says why, if that is the lack of a dictionary, and offers what may help.
+function FloatingDictionary:addHelp(step)
+	local dict_self = self.cascade_dict_self
+	local text, button = LookupHelp.find(dict_self, function()
+		if self.cascade_history[#self.cascade_history] == step then
+			self.pending_cascade_step = false -- it takes the place of this one
+			dict_self:onLookupWord(step.word, true, step.boxes, step.highlight, step.link)
+		end
+	end)
+	if text then
+		step.entries = { { dict = "", word = step.word, definition = text, no_result = true } }
+	end
+	step.help_button = button or {
+		id = "change_word",
+		label = _("Change the word…"),
+		callback = function()
+			return self:changeWord(step.word)
+		end,
+	}
+end
 
-	-- A tap made out of impatience during a long look-up is not meant for the
-	-- card. KOReader does the same.
-	local started_at = dict_self._lookup_start_time
-	if started_at and not results.lookup_cancelled
-		and require("ui/time").now() - started_at > dict_self.quick_dismiss_before_delay then
-		Device.input:inhibitInputUntil(true)
+-- Shows the card of the last step in the place of the one that is open. direction: as animateShow() takes it; without
+-- one there is no animation.
+function FloatingDictionary:showStep(direction)
+	local steps = self.cascade_history
+	local step = steps[#steps]
+	local entry = step.entries[step.index]
+	local trail = {}
+	for i, earlier in ipairs(steps) do
+		trail[i] = earlier.word
+	end
+	local actions, tabs, transient = self:newCardButtons(step, entry)
+	local card = self:newCard(step.word, entry, step.index, #step.entries, {
+		boxes = step.boxes,
+		anchor_top = self.cascade_anchor_top,
+		popup_position_mode = self:getPopupPositionMode(),
+		start_at = step.start_at,
+		breadcrumb_labels = trail,
+		kindle_tabs = tabs,
+		actions = actions,
+		extra_actions = transient,
+		breadcrumb_callback = function(index)
+			return self:goBackTo(index)
+		end,
+		heading_callback = function(area)
+			return self:showEntryMenu(step, area)
+		end,
+		prev_callback = #step.entries > 1 and function(start_at)
+			return self:showEntry(step.index - 1, start_at)
+		end or nil,
+		next_callback = #step.entries > 1 and function()
+			return self:showEntry(step.index + 1)
+		end or nil,
+		lookup_word_callback = function(text)
+			return self:lookupInDefinition(text)
+		end,
+		link_tapped_callback = function(link)
+			return self:followDictionaryLink(entry.dict, link)
+		end,
+		hold_outside_callback = function(ges)
+			return self:restartSelection(ges)
+		end,
+		close_preview_callback = function()
+			return self:popCard()
+		end,
+	})
+
+	self:closeCard()
+	self.current_popup = card
+	if direction == nil then
+		UIManager:show(card)
+	else
+		FloatingDictAnim.animateShow(card, direction)
+	end
+	self:keepActionMenuOnTop()
+	self:updateSaveButtons()
+	return true
+end
+
+-- Another entry for the same word. After the last one comes the first.
+function FloatingDictionary:showEntry(index, start_at)
+	local step = self.cascade_history[#self.cascade_history]
+	step.index = (index - 1) % #step.entries + 1
+	step.start_at = start_at or 0
+	return self:showStep()
+end
+
+-- Back to an earlier word of the trail, as the reader left it.
+function FloatingDictionary:goBackTo(index)
+	local steps = self.cascade_history
+	while #steps > index do
+		local step = table.remove(steps)
+		if step.dict_close_callback then
+			pcall(step.dict_close_callback)
+		end
+	end
+	self:showStep(true)
+	if #steps == 1 and steps[1].has_small_menu then
+		self:showSmallMenu(self.cascade_dict_self, steps[1])
 	end
 	return true
 end
 
--- Fired by a card's onHoldReleaseOnCard when the user selects a word inside an
--- already-open definition. Routes through the same ui:handleEvent("LookupWord")
--- path KOReader's own text selection uses, so it reuses stock sdcv/wiki lookup
--- logic; the patched showDict then picks up the result. pending_cascade_step
--- tells showPreview to push this as a new cascade frame instead of treating it
--- as a fresh root lookup that would wipe the stack.
-function FloatingDictionary:lookupSelectedWord(dict_self, text)
-	if not text or text == "" then
-		return true
+-- What a tap on the heading opens.
+function FloatingDictionary:showEntryMenu(step, area)
+	local actions = {
+		{
+			text = _("Change the word…"),
+			callback = function()
+				return self:changeWord(step.word)
+			end,
+		},
+		{
+			text = _("Open in KOReader's window"),
+			callback = function()
+				return self:openInFullWindow()
+			end,
+		},
+	}
+	if not Device:isTouchDevice() then -- the keys do not reach the buttons of the card
+		local is_reached = { [ACTION_NAV_PREV] = true, [ACTION_NAV_NEXT] = true, change_word = true }
+		for __, buttons in ipairs({ self:newCardButtons(step, step.entries[step.index]) }) do
+			for __, button in ipairs(buttons) do
+				if button.callback and not button.disabled and not is_reached[button.id] then
+					local text = button.label or self:getActionById(button.id).label
+					table.insert(actions, { text = text, callback = button.callback })
+				end
+			end
+		end
 	end
-	dict_self = dict_self or (self.ui and self.ui.dictionary)
-	if not dict_self or type(dict_self.onLookupWord) ~= "function" then
+	self.entry_menu = EntryMenu.show(area, step.entries, step.index, function(index)
+		return self:showEntry(index)
+	end, actions)
+	return true
+end
+
+-- The word in KOReader's box for look-ups, to be put right there. What is found for it becomes the next step.
+function FloatingDictionary:changeWord(word)
+	local dict_self = self.cascade_dict_self
+	self.pending_cascade_step = #self.cascade_history > 0
+	dict_self:onShowDictionaryLookup(word)
+	local dialog = dict_self.dictionary_lookup_dialog
+	if dialog and dialog:getInputText() == "" then -- older versions of KOReader do not take the word
+		dialog:setInputText(word)
+	end
+	return true
+end
+
+-- The entry in KOReader's own window instead, with all that this can do.
+function FloatingDictionary:openInFullWindow()
+	local step = self.cascade_history[#self.cascade_history]
+	local dict_self, selection = self.cascade_dict_self, self.selection_snapshot
+	local results, first = {}, indexOf(step.results, step.entries[step.index])
+	for i = 1, #step.results do
+		results[i] = step.results[(first + i - 2) % #step.results + 1]
+	end
+	-- The window takes the mark off the word in the book when it is closed, if it knows of it.
+	dict_self.highlight = dict_self.highlight or selection and selection.selected_text and selection.highlight or nil
+	return self.original_showDict(dict_self, step.word, results, step.boxes, step.link, self:closeSession())
+end
+
+-- A word selected in the definition. KOReader looks it up as if it had been selected in the book, and the flag tells
+-- showPreview() that it was not. With the review card, there is no session to go on with.
+function FloatingDictionary:lookupInDefinition(text)
+	local dict_self = self.ui and self.ui.dictionary
+	if not text or text == "" or not dict_self then
 		return true
 	end
 
-	local highlight = self.ui and self.ui.highlight
+	self.pending_cascade_step = #self.cascade_history > 0
+	local highlight = self.pending_cascade_step and self.ui.highlight or nil
 
 	-- onLookupWord's signature has changed across KOReader versions:
 	--   older: (word, box, highlight, link)
@@ -4600,9 +4430,8 @@ function FloatingDictionary:lookupSelectedWord(dict_self, text)
 	if info_ok and info then
 		nparams = info.nparams
 	end
-	logger.dbg("FloatingDictionary: lookupSelectedWord text=", text, "nparams=", nparams)
+	logger.dbg("FloatingDictionary: lookupInDefinition text=", text, "nparams=", nparams)
 
-	self.pending_cascade_step = true
 	local ok, err
 	if nparams and nparams >= 6 then
 		ok, err = pcall(function()
@@ -4621,509 +4450,102 @@ function FloatingDictionary:lookupSelectedWord(dict_self, text)
 	return true
 end
 
--- A cross-reference tapped in a definition. KOReader looks it up in the
--- dictionary it came from; the flag makes showPreview stack the answer on the
--- open card, like a word selected in the definition.
-function FloatingDictionary:followDictionaryLink(dict_self, dictionary, link)
+-- A cross-reference tapped in a definition. KOReader looks it up in the same dictionary only.
+function FloatingDictionary:followDictionaryLink(dictionary, link)
+	local dict_self = self.ui and self.ui.dictionary
 	if dict_self and dict_self.onHtmlDictionaryLinkTapped then
-		self.pending_cascade_step = true
+		self.pending_cascade_step = #self.cascade_history > 0
 		dict_self:onHtmlDictionaryLinkTapped(dictionary, link)
 	end
 	return true
 end
 
--- Tapping a non-current breadcrumb word: close every card cascaded after it,
--- then show that one again. Tapping the current (bold, last) word is a no-op.
-function FloatingDictionary:onBreadcrumbSelect(index)
-	if type(index) ~= "number" or index < 1 or index >= #self.cascade_history then
-		return true
-	end
+-- Word review -----------------------------------------------------------------
 
-	while #self.cascade_history > index do
-		self:closeStackTop()
+function FloatingDictionary:closeReviewCard()
+	local card = self.review_card
+	self.review_card = nil
+	if card then
+		UIManager:close(card)
 	end
-
-	return self:renderCascadeFrame(true)
+	return true
 end
 
--- Builds and shows a new card for whatever was just pushed onto (or is now
--- the tail of) self.cascade_history, stacking it on top of any earlier
--- cascade cards -- which stay open underneath, untouched. Pure rendering
--- for that one new card: does not itself touch earlier stack entries.
-function FloatingDictionary:renderCascadeFrame(open_forward)
-	if open_forward == nil then
-		open_forward = false
+-- A card in the middle of the page with a word to remember. A saved word comes as a question first, in the sentence that
+-- it was found in, and its meaning when the reader asks for it.
+-- row: the word as wordstore.lua has it, or only { word = } for one from a dictionary
+-- index: which of the entries to show, or 0 for the question
+function FloatingDictionary:showReviewCard(row, entries, index, start_at)
+	local function show(new_index, new_start_at)
+		return self:showReviewCard(row, entries, new_index, new_start_at)
 	end
-	local depth = #self.cascade_history
-	local top = self.cascade_history[depth]
-	if not top then
-		return true
+	local function showNext()
+		return show(index % #entries + 1)
 	end
-
-	local dict_self = self.cascade_dict_self
-	local word, results, boxes, link = top.word, top.results, top.boxes, top.link
-	dict_self.highlight = top.highlight -- the buttons of other plugins ask for it
-
-	local preview_results = buildPreviewResults(
-		results,
-		word,
-		self:getDictionaryRankMap()
-	)
-	local anchor_top = self.cascade_anchor_top
-	local preview_count = #preview_results
-
-	if preview_count <= 0 then
-		return true
+	local function showPrevious(previous_starts_at)
+		return show((index - 2) % #entries + 1, previous_starts_at)
 	end
 
-	-- Only from the 2nd step onward.
-	local breadcrumb_labels = nil
-	if depth > 1 then
-		breadcrumb_labels = {}
-		for _, cascade_frame in ipairs(self.cascade_history) do
-			table.insert(breadcrumb_labels, cascade_frame.word or "")
+	local entry, buttons = entries[index], {}
+	if index == 0 then
+		entry = {
+			word = row.word,
+			definition = CardHtml.fromSentence(row.context or _("Do you remember what it means?"), row.context_word or row.word),
+			is_html = true,
+		}
+		table.insert(buttons, { id = "show_meaning", label = _("Show meaning"), callback = showNext })
+	else
+		local function newArrow(id, callback)
+			local button = self:newButton(self:getActionById(id))
+			button.callback = callback
+			return #entries > 1 and self:isActionVisible(id) and button or nil
 		end
-	end
-
-	local popup
-	local opened_full_popup = false
-	local current_index = 1
-	local stack_had_this_frame = false
-
-	-- Replaces *this* card in place (same cascade level: paging between
-	-- dictionary results, changing font size, etc.) -- not a stack push.
-	-- On the very first call for this frame, `popup` is still nil, so this
-	-- is a no-op and the card below ends up freshly pushed further down.
-	local function closeCurrentPopup()
-		if popup then
-			pcall(function()
-				UIManager:close(popup)
-			end)
-			local stack = self.popup_stack
-			if stack[#stack] == popup then
-				table.remove(stack)
-			end
-			popup = nil
-		end
-	end
-
-	-- Visually hides every other card currently in popup_stack (older cascade
-	-- steps) *without* touching cascade_history: that list is the sole source
-	-- of truth for the breadcrumb trail and for what gets rebuilt when the
-	-- user taps a breadcrumb word or navigates back, so it's left completely
-	-- untouched here. This only closes the on-screen widgets so that, now
-	-- that cards can be shorter than the configured max height (dynamic
-	-- popup height), a short new card never leaves an older, differently
-	-- sized card peeking out from behind it.
-	--
-	-- Since onBreadcrumbSelect / renderCascadeFrame always rebuild the target
-	-- card from cascade_history rather than assuming it's still alive
-	-- underneath, hiding these older widgets here is safe: going back via the
-	-- breadcrumb re-renders that step fresh instead of depending on it having
-	-- stayed open.
-	local function hideOlderStackCards()
-		local stack = self.popup_stack
-		if not stack then
-			return
-		end
-		for i = #stack, 1, -1 do
-			local old_popup = stack[i]
-			pcall(function()
-				UIManager:close(old_popup)
-			end)
-			table.remove(stack, i)
-		end
-	end
-
-	local function openFullPopup(index)
-		opened_full_popup = true
-		-- Escalating to the full native dictionary window ends the whole
-		-- cascade: close every stacked card (this one and any older ones
-		-- still underneath it). The window tells those who wait for the end.
-		local dict_close_callback = self:closeAllCards()
-		popup = nil
-
-		local preview_index = normalizeResultIndex(index or current_index, preview_count)
-		local source_index = preview_results[preview_index] and preview_results[preview_index].source_index or 1
-		local selected_results = reorderResultsFromIndex(results, source_index)
-		return self:showOriginalDictionaryPopup(dict_self, word, selected_results, boxes, link, dict_close_callback)
-	end
-
-	-- Fired by the card's own tap-outside/swipe/Back dismissal. Pops just
-	-- this one card; if there's a cascade card underneath, it's simply left
-	-- showing (already alive, nothing to rebuild). Only ends the whole
-	-- session (clearing highlight/selection) if this was the last card.
-	local function closePreview()
-		if not opened_full_popup then
-			self:popCard()
-		end
-		return true
-	end
-
-	-- start_at: see Card.start_at
-	local function showResult(index, start_at)
-		current_index = normalizeResultIndex(index, preview_count)
-		top.index = current_index -- to find it again when going back in the trail
-		local preview_entry = preview_results[current_index] or preview_results[1] or {}
-		local result = preview_entry.result or {}
-		local search_text = top.text
-		top.result = result
-
-		-- Kindle style only: the fixed "Dictionary | <buttons>" tab row from the
-		-- reference screenshot -- see Card.kindle_tabs and
-		-- :makeKindleTabsRow above.
-		--
-		-- "Dictionary" is always the first tab. Right after it, on the very same
-		-- row, come the buttons the user marked as shown (text buttons and
-		-- buttons from other plugins alike), in exactly the order the user
-		-- configured. Hidden buttons never appear, and each button appears
-		-- once: none of them is repeated in the footer below.
-		--
-		-- What the other plugins offer for this entry. Asked before the visible
-		-- actions are, which a button seen for the first time has to join.
-		top.dict_index = preview_entry.source_index
-		local plugin_buttons = self:findPluginButtons(dict_self, top)
-
-		-- After a typed lookup there is nothing to highlight in the book.
-		local nothing_selected = not (self.selection_snapshot and self.selection_snapshot.selected_text)
-
-		local kindle_style = self:getPopupStyle() == Card.STYLE_KINDLE
-		-- Under Kindle the button row is ALWAYS the tab row next to
-		-- "Dictionary" -- also while the cascade breadcrumb is showing
-		-- (the popup draws the breadcrumb above it), so the buttons never
-		-- fall back to the bottom section.
-		local kindle_tabs_shown = kindle_style
-		local kindle_tabs = nil
-		if kindle_tabs_shown then
-			kindle_tabs = {
-				{ label = _("Dictionary"), active = true },
-			}
-			-- getVisibleActions() already returns every shown button in the
-			-- exact order the user configured (text buttons and external
-			-- plugin buttons interleaved as they set them). Nothing is
-			-- reordered here: Dictionary first, then that order as-is.
-			for _, action in ipairs(self:getVisibleActions()) do
-				if action.id == ACTION_HIGHLIGHT and nothing_selected then
-					-- no tab
-				elseif not action.kind then
-					local tab = self:newButton(action, true)
-					tab.callback = function()
-						return self:runAction(action.id, dict_self, search_text, top, result)
+		table.insert(buttons, newArrow(ACTION_NAV_PREV, showPrevious))
+		if row.book then
+			table.insert(buttons, {
+				id = "mastered",
+				label = row.mastered and _("Mastered ✓") or _("Mark as Mastered"),
+				callback = function()
+					if not WordStore.setMastered(row, not row.mastered) then
+						return self:notify(_("The change could not be saved."))
 					end
-					table.insert(kindle_tabs, tab)
-				elseif action.kind == "external_button" then
-					local plugin_button = plugin_buttons[action.id]
-					if plugin_button and not plugin_button.is_disabled then
-						local tab = self:newButton(action, true)
-						if tab.label then
-							tab.label, tab.short_label = self:getActionCustomLabel(action.id) or plugin_button.label, nil
-						end
-						tab.callback = function()
-							-- Same as a footer button tap: close this card,
-							-- then run the plugin's own callback.
-							if popup then
-								UIManager:close(popup)
-							end
-							return self:runExternalButtonCallback(dict_self, plugin_button)
-						end
-						table.insert(kindle_tabs, tab)
-					end
-					-- Nav arrows (prev/next) are the only kind that stays
-					-- on the footer.
-				end
-			end
+					self.review_card:updateButton({
+						id = "mastered",
+						label = row.mastered and _("Mastered ✓") or _("Mark as Mastered"),
+					})
+					return true
+				end,
+			})
 		end
-
-		local action_specs = {}
-		for _, action in ipairs(self:getVisibleActions()) do
-			-- Kindle: text buttons AND external-plugin buttons already show
-			-- on the tab row next to "Dictionary"; they are never duplicated
-			-- down here. Only the prev/next arrows stay on the footer.
-			if kindle_tabs_shown and (not action.kind or action.kind == "external_button") then
-				-- skip
-			elseif action.kind == "nav_prev" or action.kind == "nav_next" then
-				local button = self:newButton(action)
-				button.disabled = preview_count <= 1
-				button.callback = function()
-					return showResult(current_index + (action.kind == "nav_next" and 1 or -1))
-				end
-				table.insert(action_specs, button)
-			elseif action.kind == "external_button" then
-				local plugin_button = plugin_buttons[action.id]
-				if plugin_button then
-					local button = self:newButton(action)
-					button.label = button.label and (self:getActionCustomLabel(action.id) or plugin_button.label)
-					button.disabled = plugin_button.is_disabled
-					button.callback = function()
-						return self:runExternalButtonCallback(dict_self, plugin_button)
-					end
-					table.insert(action_specs, button)
-				end
-			else
-				local button = self:newButton(action)
-				button.disabled = action.id == ACTION_HIGHLIGHT and nothing_selected
-				-- Told to onActionButton below so it can hold off closing
-				-- this card until NetworkMgr:runWhenOnline confirms the
-				-- lookup can actually happen (see runAction).
-				button.needs_network = action.id == ACTION_WIKIPEDIA or action.id == ACTION_TRANSLATE
-				button.callback = function()
-					return self:runAction(action.id, dict_self, search_text, top, result)
-				end
-				table.insert(action_specs, button)
-			end
-		end
-
-		closeCurrentPopup()
-
-		popup = self:newCard(word, result, current_index, preview_count, {
-			anchor_top = anchor_top,
-			boxes = boxes,
-			popup_position_mode = self:getPopupPositionMode(),
-			breadcrumb_labels = breadcrumb_labels,
-			breadcrumb_callback = function(index)
-				return self:onBreadcrumbSelect(index)
-			end,
-			kindle_tabs = kindle_tabs,
-			lookup_word_callback = function(text)
-				return self:lookupSelectedWord(dict_self, text)
-			end,
-			hold_outside_callback = function(ges)
-				return self:restartSelection(ges)
-			end,
-			link_tapped_callback = function(html_link)
-				return self:followDictionaryLink(dict_self, result.dict, html_link)
-			end,
-			actions = action_specs,
-			open_callback = function()
-				return openFullPopup(current_index)
-			end,
-			start_at = start_at,
-			prev_callback = function(previous_starts_at)
-				return showResult(current_index - 1, previous_starts_at)
-			end,
-			next_callback = function()
-				return showResult(current_index + 1)
-			end,
-			close_preview_callback = closePreview,
-		})
-
-		local is_new_card = not stack_had_this_frame
-		stack_had_this_frame = true
-
-		if is_new_card then
-			-- This is a brand new cascade step (a fresh lookup pushed on top,
-			-- or the target card after a breadcrumb tap): hide every other
-			-- card still sitting in popup_stack first, so this new card is
-			-- always the only one visible on screen. Their data stays intact
-			-- in cascade_history, so the breadcrumb trail and "go back" both
-			-- keep working exactly as before -- only the stale on-screen
-			-- widgets (which, with dynamic popup height, could otherwise peek
-			-- out from behind a shorter new card) are removed.
-			hideOlderStackCards()
-		end
-
-		table.insert(self.popup_stack, popup)
-		self.current_popup = popup
-		if is_new_card then
-			-- Brand new card for this cascade frame: left-to-right when it's
-			-- a fresh cascade step (root lookup or selecting a word), or
-			-- right-to-left when it's re-rendered after going back via the
-			-- breadcrumb.
-			FloatingDictAnim.animateShow(popup, open_forward)
-		else
-			-- Same cascade level being redrawn in place (paging results,
-			-- font size change, etc.): no transition, just show.
-			UIManager:show(popup)
-		end
-
-		-- UIManager:show always inserts a new (non-modal) widget on top of
-		-- every other non-modal widget already in the window stack -- so
-		-- the dictionary card just (re)shown above would otherwise end up
-		-- ABOVE the small menu whenever the
-		-- card is rebuilt after the menu was already showing (e.g. paging
-		-- to another dictionary's result via swipe). That silently buried
-		-- the action menu underneath the new card: its buttons stopped
-		-- receiving taps at all, and a tap landing where they used to be
-		-- instead hit the dictionary card's own "tap outside my card"
-		-- handling, closing the whole session (both boxes at once) instead
-		-- of running the button's action. Re-showing the action menu right
-		-- after moves it back to the top of the stack, restoring the
-		-- intended order (dictionary card, action menu on top of it) with
-		-- no visual change since it doesn't move or repaint differently.
-		self:keepActionMenuOnTop()
-
-		return true
+		table.insert(buttons, newArrow(ACTION_NAV_NEXT, showNext))
 	end
 
-	return showResult(top.index or 1)
-end
-
--- Backwards-compatible alias for older local edits/references.
-FloatingDictionary.showFootnotePreview = FloatingDictionary.showPreview
-
--- =============================================================================
--- Word review ("Palabra recordada")
--- =============================================================================
---
--- Shows one word from the current book's own lookup history (see
--- wordreview.lua) using the exact same floating popup as a normal lookup --
--- same dictionaries, same order, same max-height/scroll behavior -- but:
---   * no breadcrumb/cascade navigation (this isn't part of any lookup trail)
---   * a left-aligned title identifying it as a review
---   * this lookup itself is never recorded into the history (it would
---     otherwise inflate the reviewed word's own count every time it's shown)
---
--- Entirely independent of cascade_history/popup_stack/cascade_dict_self:
--- a review card is deliberately its own, self-contained little session, so
--- it can never interfere with (or be interfered with by) an in-progress
--- cascade of real lookups, and closing it never needs to touch that state.
-function FloatingDictionary:showReviewPopup(word, results)
-	local preview_results = buildPreviewResults(
-		results,
-		word,
-		self:getDictionaryRankMap()
-	)
-	local preview_count = #preview_results
-	if preview_count <= 0 then
-		return true
-	end
-
-	-- Every review card ever shown (e.g. one left over from opening the
-	-- book, plus a new one from waking up right after) is tracked in this
-	-- single shared stack on self, exactly like the normal lookup's
-	-- popup_stack -- so a brand new review popup can hide the previous one
-	-- instead of stacking visibly on top of it, and a tap-outside on
-	-- whichever one is topmost can tear down the *entire* stack in one go,
-	-- leaving nothing behind. Created lazily so existing instances (from
-	-- before this stack existed) still work.
-	self.review_popup_stack = self.review_popup_stack or {}
-
-	local review_popup
-	local current_index = 1
-
-	-- A brand new review card (e.g. one triggered by waking from sleep)
-	-- must not stack visibly on top of a previous, still-open one (e.g.
-	-- from opening the book) -- it should simply replace it, the same way
-	-- a fresh non-cascaded lookup replaces the whole normal popup_stack.
-	-- Closing them here, upfront, means only ever one review widget is
-	-- actually on screen at a time.
-	local function closePreviousReviewCards()
-		while #self.review_popup_stack > 0 do
-			local old_popup = table.remove(self.review_popup_stack)
-			pcall(function()
-				UIManager:close(old_popup)
-			end)
-		end
-	end
-	closePreviousReviewCards()
-
-	-- Closes and removes just this card's own widget from the shared stack,
-	-- without touching any other review card that might also be in it.
-	local function closeReviewPopup()
-		if review_popup then
-			pcall(function()
-				UIManager:close(review_popup)
-			end)
-			for i, p in ipairs(self.review_popup_stack) do
-				if p == review_popup then
-					table.remove(self.review_popup_stack, i)
-					break
-				end
-			end
-			review_popup = nil
-		end
-	end
-
-	-- Closes and removes every review card currently in the shared stack,
-	-- bottom to top -- used on tap-outside so the whole trail of review
-	-- popups disappears at once, exactly like the normal dictionary
-	-- popup's tap-outside closes its entire popup_stack. Also exposed on
-	-- self so onSuspend/destroy (which have no other reference to any of
-	-- these cards, since they're deliberately kept outside
-	-- popup_stack/cascade_history) can still find and close them all when
-	-- the device goes to sleep or the plugin is torn down.
-	local function closeAllReviewPopups()
-		while #self.review_popup_stack > 0 do
-			local popup = table.remove(self.review_popup_stack)
-			pcall(function()
-				UIManager:close(popup)
-			end)
-		end
-		review_popup = nil
-	end
-	self.close_review_popup = closeAllReviewPopups
-
-	local function showReviewResult(index, start_at)
-		current_index = normalizeResultIndex(index, preview_count)
-		local preview_entry = preview_results[current_index] or preview_results[1] or {}
-		local result = preview_entry.result or {}
-
-		-- Only paging and font-size actions are offered here: every other
-		-- action (highlight, add to vocabulary, translate, search-in-book,
-		-- external dictionary buttons) is built around a real text
-		-- selection/dict_self context from an actual lookup, which a review
-		-- card -- deliberately triggered on book open, with no selection
-		-- involved -- never has. Rather than risk a broken or misleading
-		-- action, the review card's footer simply doesn't offer them.
-		local action_specs = {}
-		for _, action in ipairs(self:getVisibleActions()) do
-			if action.kind == "nav_prev" or action.kind == "nav_next" then
-				local button = self:newButton(action)
-				button.disabled = preview_count <= 1
-				button.callback = function()
-					return showReviewResult(current_index + (action.kind == "nav_next" and 1 or -1))
-				end
-				table.insert(action_specs, button)
-			end
-		end
-
-		closeReviewPopup()
-
-		review_popup = self:newCard(word, result, current_index, preview_count, {
-			center_on_screen = true,
-			custom_title = _("Word to review"),
-			actions = action_specs,
-			hold_outside_callback = function(ges)
-				return self:restartSelection(ges)
-			end,
-			start_at = start_at,
-			prev_callback = function(previous_starts_at)
-				return showReviewResult(current_index - 1, previous_starts_at)
-			end,
-			next_callback = function()
-				return showReviewResult(current_index + 1)
-			end,
-			-- The screen was turned: the card may not fit it any more.
-			onScreenResize = closeAllReviewPopups,
-			close_preview_callback = function()
-				-- Tap-outside must behave exactly like the normal dictionary
-				-- popup: it closes the *entire* stack of currently open
-				-- review cards (self.review_popup_stack), leaving nothing
-				-- visible, rather than only the topmost one. Going through
-				-- self.close_review_popup here -- instead of closing just
-				-- this card's own widget -- guarantees every review popup
-				-- the plugin currently knows about is torn down together, so
-				-- none can survive a tap-outside and stay stuck on screen
-				-- swallowing taps for the rest of the session.
-				if self.close_review_popup then
-					pcall(self.close_review_popup)
-				else
-					closeReviewPopup()
-				end
-				return true
-			end,
-		})
-
-		-- Track this card in the shared stack so a later review popup (e.g.
-		-- from the next resume) can close it before showing itself, and so
-		-- a tap-outside on any review card closes this one too.
-		table.insert(self.review_popup_stack, review_popup)
-
-		UIManager:show(review_popup)
-		return true
-	end
-
-	return showReviewResult(1)
+	local card = self:newCard(row.word, entry, index, #entries, {
+		center_on_screen = true,
+		custom_title = _("Word to review"),
+		start_at = start_at,
+		actions = buttons,
+		next_callback = (index == 0 or #entries > 1) and showNext or nil,
+		prev_callback = index > 0 and #entries > 1 and showPrevious or nil,
+		lookup_word_callback = function(text)
+			self:closeReviewCard()
+			return self:lookupInDefinition(text)
+		end,
+		link_tapped_callback = function(link)
+			self:closeReviewCard()
+			return self:followDictionaryLink(entry.dict, link)
+		end,
+		hold_outside_callback = function(ges)
+			return self:restartSelection(ges)
+		end,
+		close_preview_callback = function()
+			return self:closeReviewCard()
+		end,
+	})
+	self:closeReviewCard()
+	self.review_card = card
+	UIManager:show(card)
+	return true
 end
 
 -- =============================================================================
@@ -5142,8 +4564,7 @@ end
 --
 -- Kept as its own clearly-delimited section so it can be read/maintained
 -- independently of the popup/rendering code above: nothing in this section
--- touches popup_stack, cascade state, or any display-mode logic, and
--- nothing above this line depends on FastDict being present.
+-- touches the look-up session or the card.
 -- =============================================================================
 
 function FloatingDictionary:isFastDictEnabled()
