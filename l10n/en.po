@@ -37,6 +37,12 @@ msgstr "Add Note"
 msgid "Added \"%1\" to Vocabulary Builder. Word Review could not save it."
 msgstr "Added \"%1\" to Vocabulary Builder. Word Review could not save it."
 
+msgid "Again"
+msgstr "Again"
+
+msgid "Again: %1"
+msgstr "Again: %1"
+
 msgid "All (%1)"
 msgstr "All (%1)"
 
@@ -250,6 +256,12 @@ msgstr "GitHub could not be reached (%1). Please check the connection and try ag
 msgid "GitHub has received too many requests from this network. Please try again in an hour."
 msgstr "GitHub has received too many requests from this network. Please try again in an hour."
 
+msgid "Got it"
+msgstr "Got it"
+
+msgid "Got it: %1"
+msgstr "Got it: %1"
+
 msgid "Grid"
 msgstr "Grid"
 
@@ -376,12 +388,6 @@ msgstr "No words in this view"
 msgid "No words saved yet"
 msgstr "No words saved yet"
 
-msgid "No words selected"
-msgstr "No words selected"
-
-msgid "No words to review."
-msgstr "No words to review."
-
 msgid "None (use text)"
 msgstr "None (use text)"
 
@@ -466,6 +472,9 @@ msgstr "Rebuild index caches"
 msgid "Remove from small menu"
 msgstr "Remove from small menu"
 
+msgid "Repeat %1 word(s)"
+msgstr "Repeat %1 word(s)"
+
 msgid "Reset to default"
 msgstr "Reset to default"
 
@@ -538,6 +547,9 @@ msgstr "Solid light"
 msgid "Solid medium"
 msgstr "Solid medium"
 
+msgid "Start again"
+msgstr "Start again"
+
 msgid "Status: %1 dictionaries via FastDict, %2 via sdcv"
 msgstr "Status: %1 dictionaries via FastDict, %2 via sdcv"
 
@@ -559,6 +571,9 @@ msgstr "Tap a dictionary to select it, then use \"Move up\" / \"Move down\" belo
 msgid "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
 msgstr "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
 
+msgid "Tap “Save” on the dictionary card, and the word is kept here with its sentence."
+msgstr "Tap “Save” on the dictionary card, and the word is kept here with its sentence."
+
 msgid "Text buttons"
 msgstr "Text buttons"
 
@@ -567,6 +582,9 @@ msgstr "Text for this button of the card. Leave it empty to show the name of the
 
 msgid "Text shown on this button. Leave blank to use the plugin's own name."
 msgstr "Text shown on this button. Leave blank to use the plugin's own name."
+
+msgid "That was the last word."
+msgstr "That was the last word."
 
 msgid "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."
 msgstr "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."

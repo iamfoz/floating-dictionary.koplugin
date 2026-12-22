@@ -37,6 +37,12 @@ msgstr "Adicionar nota"
 msgid "Added \"%1\" to Vocabulary Builder. Word Review could not save it."
 msgstr "«%1» adicionada ao Vocabulary Builder. Não foi possível guardá-la na Revisão de Palavras."
 
+msgid "Again"
+msgstr "Outra vez"
+
+msgid "Again: %1"
+msgstr "Para repetir: %1"
+
 msgid "All (%1)"
 msgstr "Todas (%1)"
 
@@ -250,6 +256,12 @@ msgstr "Não foi possível contactar o GitHub (%1). Verifique a ligação e tent
 msgid "GitHub has received too many requests from this network. Please try again in an hour."
 msgstr "O GitHub recebeu demasiados pedidos desta rede. Tente novamente daqui a uma hora."
 
+msgid "Got it"
+msgstr "Já sei"
+
+msgid "Got it: %1"
+msgstr "Sabidas: %1"
+
 msgid "Grid"
 msgstr "Grelha"
 
@@ -376,12 +388,6 @@ msgstr "Sem palavras nesta vista"
 msgid "No words saved yet"
 msgstr "Ainda não há palavras guardadas"
 
-msgid "No words selected"
-msgstr "Nenhuma palavra selecionada"
-
-msgid "No words to review."
-msgstr "Não há palavras para rever."
-
 msgid "None (use text)"
 msgstr "Nenhum (usar texto)"
 
@@ -466,6 +472,9 @@ msgstr "Regenerar índices"
 msgid "Remove from small menu"
 msgstr "Remover do menu pequeno"
 
+msgid "Repeat %1 word(s)"
+msgstr "Repetir %1 palavra(s)"
+
 msgid "Reset to default"
 msgstr "Repor predefinição"
 
@@ -538,6 +547,9 @@ msgstr "Sólido claro"
 msgid "Solid medium"
 msgstr "Sólido médio"
 
+msgid "Start again"
+msgstr "Começar de novo"
+
 msgid "Status: %1 dictionaries via FastDict, %2 via sdcv"
 msgstr "Estado: %1 dicionários via FastDict, %2 via sdcv"
 
@@ -559,6 +571,9 @@ msgstr "Toque num dicionário para o selecionar e use \"Subir\" / \"Descer\" aba
 msgid "Tap a plugin to select it, then use \"Move up\" / \"Move down\" to set its position. Use the checkbox row to show/hide it."
 msgstr "Toque num plugin para o selecionar e use «Subir» / «Descer» para definir a sua posição. Use a caixa de seleção para o mostrar ou ocultar."
 
+msgid "Tap “Save” on the dictionary card, and the word is kept here with its sentence."
+msgstr "Toque em «Guardar» no cartão do dicionário e a palavra fica guardada aqui com a sua frase."
+
 msgid "Text buttons"
 msgstr "Botões de texto"
 
@@ -567,6 +582,9 @@ msgstr "Texto para este botão do cartão. Deixe-o vazio para mostrar o nome da 
 
 msgid "Text shown on this button. Leave blank to use the plugin's own name."
 msgstr "Texto mostrado neste botão. Deixe em branco para usar o nome do próprio plugin."
+
+msgid "That was the last word."
+msgstr "Essa foi a última palavra."
 
 msgid "The answer did not come from GitHub. If this Wi-Fi network has a login page, please log in first."
 msgstr "A resposta não veio do GitHub. Se esta rede Wi-Fi tiver uma página de início de sessão, inicie sessão primeiro."

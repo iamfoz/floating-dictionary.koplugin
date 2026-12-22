@@ -25,7 +25,7 @@ local userpatch = require("userpatch")
 -- without looking at theirs, and theirs are put back afterwards.
 local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
 do
-	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordreview", "floatingdictionary_about" }
+	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordscreens", "wordreview", "floatingdictionary_about" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil

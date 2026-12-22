@@ -8,10 +8,10 @@ return function(t)
         t:tap_text("^See Definition$")
         t:wait(0.5)
         t:shot(word)
-        local is_defined = t:find_text(text, 1, true) ~= nil
+        local entry = t:top().entries[1]
         t:key("Back")
         t:wait(0.3)
-        return is_defined
+        return entry ~= nil and entry.definition:find(text, 1, true) ~= nil
     end
 
     words.old_file(words.old_book("spanish.html", "Spanish"), { { "niño", "El niño corre." } })
