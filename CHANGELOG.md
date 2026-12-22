@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [6.5.0] - 2026-12-23
+
+### Added
+
+- **About** is a page in memory of DisastrousPatience83, who created Floating Dictionary, with their farewell in their own words.
+- **The heading** of the card shows the word you pressed and the entry that was found, such as `rivers → river`, and says when a word is only spelt alike. It opens a menu with all entries, **Change the word…** and **Open in KOReader's window**.
+- **Without a dictionary**, the card leads to KOReader's list of free ones, and then looks the word up again.
+- **Without a touch screen**, all of the card can be used with keys.
+- **Flashcards** can be started from the menu. They go through your words in rounds with **Again** and **Got it**, show definitions as the card does, on several pages, and offer a translation for a phrase without an entry.
+- **The review card** has a button for words that you know: **Mark as Mastered**.
+- **Phrases** of up to 100 characters can be saved from KOReader's own menu for several words, and from the menu of a highlight.
+- **Gestures**, quick menus and profiles can open the saved words or the flashcards, and switch the card on or off. **Word Review** is in KOReader's menu with the magnifier, too.
+- **Forgot** and **Got it**, the buttons of KOReader's Vocabulary Builder, have a row of their own on the card.
+
+### Changed
+
+- The buttons of the card show words instead of initials. In a narrow row the words get smaller, and then icons or short names take their place.
+- **Save** no longer closes the card. The button says **Saved ✓**, and a second tap takes that back.
+- **Search** marks the word in the book at once. The form with the keyboard only opens if you have ticked an option in it.
+- The review card shows the word in its sentence first, and its meaning when you ask for it. Words that you have not saved only come up if you choose that under **Word source**.
+- Going back in the trail returns to the page of the definition that you left.
+- Buttons and dictionaries are ticked and put in order in KOReader's own sorting window, and **Button texts and icons** has a row for every button. **Buttons shown in preview** lists those of other plugins, too.
+- **Card height** is set with arrows, without the keyboard, and the window offers the usual value.
+- The language follows KOReader, and the text size its dictionary window, until you choose them yourself.
+
 ## [6.2.5] - 2026-12-23
 
 The first release after DisastrousPatience83. Versions up to 6.2.4 look for updates in the original repository, so this one has to be installed by hand once.
@@ -128,6 +153,7 @@ The oldest release on GitHub. Its package calls itself 6.0.1.
 There are no notes about older versions.
 
 [Unreleased]: https://github.com/iamfoz/floating-dictionary.koplugin/commits/main
+[6.5.0]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.0
 [6.2.5]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.2.5
 [6.2.4]: https://github.com/DisastrousPatience83/Floating-Dictionary.koplugin/releases/tag/v6.2.4
 [6.2.0]: https://github.com/DisastrousPatience83/Floating-Dictionary.koplugin/releases/tag/v6.2.0

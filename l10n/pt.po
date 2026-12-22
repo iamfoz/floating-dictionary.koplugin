@@ -316,6 +316,9 @@ msgstr "Licença: GNU Affero General Public License, versão 3"
 msgid "Line thickness in pixels (%1-%2)."
 msgstr "Espessura da linha em píxeis (%1-%2)."
 
+msgid "Long-press a word to read what your dictionaries say about it, in a small card beside the word."
+msgstr "Mantenha premida uma palavra para ler o que os seus dicionários dizem sobre ela, num pequeno cartão junto à palavra."
+
 msgid "Magnifying glass"
 msgstr "Lupa"
 
@@ -519,9 +522,6 @@ msgstr "Mostrar palavra de revisão ao abrir um livro"
 
 msgid "Show review word when waking from sleep"
 msgstr "Mostrar palavra de revisão ao reativar o ecrã"
-
-msgid "Shows a compact Floating Dictionary before opening the full dictionary popup."
-msgstr "Mostra um dicionário flutuante compacto antes de abrir o popup completo do dicionário."
 
 msgid "Small menu buttons"
 msgstr "Botões do menu pequeno"

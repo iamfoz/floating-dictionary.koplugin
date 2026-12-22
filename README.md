@@ -1,12 +1,10 @@
 # Floating Dictionary
 
-**Floating Dictionary** is a KOReader plugin that replaces the standard dictionary window with a compact floating card.
+**Floating Dictionary** is a KOReader plugin that shows what your dictionaries say about a word in a small card beside it, instead of in KOReader's dictionary window.
 
-Select a word and a floating card appears with its definition, dictionary source, navigation controls, and configurable action buttons such as **Wikipedia**, **Translate**, **Highlight**, and **Save for review**.
+Long-press a word and the card appears, with the definition, the name of the dictionary, and buttons such as **Highlight**, **Wikipedia**, **Translate** and **Save for review**. The words you save come back later as a short question, in a list, and as flashcards.
 
-The plugin also includes a configurable selection menu, per-book word review, dictionary result navigation, cascade lookups, and **FastDict**, an in-process StarDict lookup engine.
-
-**Current version: 6.2.5**
+**Current version: 6.5.0**
 
 ---
 
@@ -15,17 +13,18 @@ The plugin also includes a configurable selection menu, per-book word review, di
 1. [Features](#features)
 2. [Requirements](#requirements)
 3. [Installation](#installation)
-4. [First Steps](#first-steps)
-5. [Settings Reference](#settings-reference)
-6. [Popup Styles](#popup-styles)
-7. [Footer Buttons and Other Plugins](#footer-buttons-and-other-plugins)
-8. [Small Selection Menu](#small-selection-menu)
-9. [Word Review](#word-review)
-10. [Fast Lookups (FastDict)](#fast-lookups-fastdict)
+4. [The Card](#the-card)
+5. [The Small Menu](#the-small-menu)
+6. [Word Review](#word-review)
+7. [Highlight Styles](#highlight-styles)
+8. [Fast Lookups (FastDict)](#fast-lookups-fastdict)
+9. [Settings Reference](#settings-reference)
+10. [Buttons from Other Plugins](#buttons-from-other-plugins)
 11. [Updating](#updating)
 12. [Troubleshooting](#troubleshooting)
 13. [Development](#development)
 14. [Licence and Credits](#licence-and-credits)
+15. [In Memory of DisastrousPatience83](#in-memory-of-disastrouspatience83)
 
 What is new in each version is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -33,374 +32,125 @@ What is new in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
-- **Floating dictionary card** instead of the standard full-screen dictionary window.
-- **Three popup styles:** Classic, Kobo, and Kindle.
-- **Cascade lookups:** long-press a word inside a definition, or tap a link, to look it up on a new dictionary card. A breadcrumb trail lets you navigate back through the lookup chain.
-- **Multiple dictionary results:** browse several results for the same word with a result counter such as `1/3`, previous/next arrows, and the page-turn buttons at the start or end of a definition.
-- **Dictionary order:** choose which installed dictionary is searched first.
-- **Configurable footer buttons:** Highlight, Wikipedia, Translate, Fulltext search, and Save for review.
-  - Show or hide buttons.
-  - Reorder buttons.
-  - Rename button labels.
-  - Assign custom icons.
-- **Other plugin buttons:** integrate buttons provided by other dictionary plugins, such as X-Ray or AI assistant plugins.
-- **Small selection menu:** display up to five configurable actions when selecting text.
-- **Smart Highlight:** optionally turn any selection of two or more words into an instant highlight without opening the dictionary popup.
-- **Word Review:** save words while reading and review them later on a per-book basis.
-- **Vocabulary Builder integration:** optionally send saved words to KOReader's Vocabulary Builder plugin.
-- **FastDict:** an in-process StarDict engine for faster lookups.
-- **Appearance controls:** customise interface language, font, font size, card height, border appearance, popup position, highlight styles, and transition animations.
-- **Built-in updater:** check GitHub Releases for new versions directly from KOReader.
+- **A card beside the word**, in three styles: Classic, Kobo and Kindle.
+- **All your dictionaries:** go through the entries with arrows, swipes or the page-turn buttons, or pick one from a list.
+- **Look-ups inside definitions:** long-press a word in a definition, or tap a link. A trail at the top leads back.
+- **Buttons of your choice:** Highlight, Fulltext search, Wikipedia, Save for review, Translate, and those of other plugins, such as X-Ray or AI assistants. Each can have your own text or an icon.
+- **A small menu** beside the word, with up to five buttons.
+- **Word Review:** saved words keep their sentence and their book. A review card, a list and flashcards help you to learn them, and they can go to KOReader's Vocabulary Builder as well.
+- **Fifteen more highlight styles**, and **Smart Highlight** for marking several words without a question.
+- **Fast lookups** without starting another program for every word (FastDict).
+- **Made to fit:** font, text size, height, border and place of the card, in English, Spanish, Portuguese and Brazilian Portuguese.
+- **Updates** from within KOReader.
 
 ---
 
 ## Requirements
 
-- A device running **KOReader**, including Kobo, Kindle, Android, Linux, and other supported platforms.
-- At least one **StarDict dictionary** installed in KOReader.
-- An internet connection for **Wikipedia**, **Translate** and updates.
-- **Vocabulary Builder** is optional and only required if you want saved words mirrored there.
+- **KOReader.** The plugin is tested with a build that is newer than v2026.07.2, and written to work from v2024.11 on.
+- At least one **StarDict dictionary**. If you have none, the card offers KOReader's list of free ones.
+- An internet connection, but only for Wikipedia, Translate, downloads and updates.
 
 ---
 
 ## Installation
 
 1. Download `floatingdictionary.koplugin.zip` from the latest release on the repository's **Releases** page.
-2. Unzip the downloaded archive.
-3. You should get a folder whose name ends in `.koplugin`.
-4. Copy the `.koplugin` folder into the `plugins` directory of your KOReader installation.
-
-Typical locations include:
-
-- **Kobo:** `.adds/koreader/plugins/`
-- **Kindle:** `koreader/plugins/`
-- **Android:** the `plugins` folder inside your KOReader data directory
-
-5. Restart KOReader.
-6. Open a book.
-7. Open the main menu and go to the settings section.
-8. You should see **Floating Dictionary** in the KOReader menu.
+2. Unzip it. You get a folder named `floatingdictionary.koplugin`.
+3. Copy this folder into the `plugins` folder of KOReader:
+   - **Kobo:** `.adds/koreader/plugins/`
+   - **Kindle:** `koreader/plugins/`
+   - **Android:** `koreader/plugins/` in the storage of the device
+4. Restart KOReader and open a book.
+5. Long-press a word. The settings are under **Floating Dictionary** in the menu with the gear wheel.
 
 Version 6.2.4 and older look for updates in the repository of the original author, so replace them by hand once. Your settings and saved words are kept. If you have added icons of your own, copy them first: see [Manual Update](#manual-update).
 
 ---
 
-## First Steps
+## The Card
 
-After installation:
+The heading shows the word you pressed and the entry that was found for it: `rivers → river`. With `≈` between them, the dictionaries only have a word that is spelt alike, and the card says so if they have little in common.
 
-1. Open a book and long-press a word.
-2. The Floating Dictionary card should appear.
-3. Open the KOReader menu and select **Floating Dictionary**.
-4. Make sure **Enable Floating Dictionary** is turned on.
-5. Go to **Appearance > Popup style** and choose between:
-   - Classic
-   - Kobo
-   - Kindle
-6. Go to **Context menu > Buttons shown in preview** to choose which text buttons appear in the dictionary card.
-7. If you want buttons provided by other plugins, configure them under **Context menu > Other plugins**.
+| To | Do this |
+| --- | --- |
+| see another entry | tap the arrows, or swipe left or right |
+| turn the pages of a long definition | tap its right or left half, swipe up or down, or press the page-turn buttons, which also go on to the next entry |
+| look up a word in the definition | long-press it, or tap it if it is underlined |
+| go back to an earlier word | tap it in the trail at the top |
+| look up another word in the book | long-press it, even while the card is open |
+| see the list of entries, correct the word, or open KOReader's own window | tap the heading |
+| close the card | tap beside it or press Back. If the definition has only one page, you can also swipe the card up or down, away from the word |
 
----
+On readers without a touch screen, the Menu or Press key opens the menu of the heading, which has the buttons of the card as well.
 
-## Settings Reference
+### Buttons
 
-The plugin adds a **Floating Dictionary** entry to the KOReader menu.
+- **Highlight** marks the word in the book. It is greyed out if the word was typed in.
+- **Search** marks the word everywhere in the book and shows KOReader's bar of arrows. If **Show all results on text selection** is ticked in KOReader's search settings, you get that list instead. And if you have ticked something in KOReader's search form, such as **Whole words**, the form opens with the word in it.
+- **Wiki** and **Translate** need the internet. If Wi-Fi is off, KOReader asks whether to connect. If you say no, the card stays open.
+- **Save** keeps the word for review. The button then says **Saved ✓**, or just **✓** in a narrow row, and a second tap takes that back. A word that was on your list before stays there.
 
-### Enable Floating Dictionary
+When the row is too narrow, the texts get smaller, and then icons or short names take their place.
 
-Turns the floating dictionary card on or off.
+### Popup Styles
 
-### Check for Updates
+- **Classic:** rounded corners, with the buttons across the whole width.
+- **Kobo:** the heading, the definition and the name of the dictionary, with compact buttons on the left.
+- **Kindle:** a panel across the edge of the screen. The definition is in italics, with the pronunciation beside the heading if the entry begins with it, and the buttons are a row of tabs next to **Dictionary**. This style always uses the position **Screen edge**.
 
-Checks GitHub Releases for a newer version of Floating Dictionary and installs it when available.
+### Smart Highlight
 
-### About
+With this switched on, dragging your finger over two or more words highlights them at once, with KOReader's current highlight settings. Hold the finger still at the end, and KOReader's own menu comes instead. A long-press on one word still looks it up. In languages without spaces between words, only punctuation tells one word from the next.
 
-Shows the farewell of DisastrousPatience83, who created the plugin, its version and build, and where updates come from.
-
----
-
-### Appearance
-
-#### Language
-
-Sets the interface language used by the plugin: English, Spanish, Portuguese or Brazilian Portuguese.
-
-#### Preview Font
-
-Overrides the font family used inside the floating dictionary card.
-
-#### Popup Style
-
-Choose between:
-
-- **Classic**
-- **Kobo**
-- **Kindle**
-
-#### Popup Position
-
-Controls where the dictionary card appears.
-
-- **Near word:** the card is positioned close to the selected word.
-- **Screen edge:** the card is docked to the top or bottom edge of the screen.
-
-The **Kindle** style always uses **Screen edge** positioning.
-
-#### Card Height
-
-Sets the maximum height of the dictionary card as a percentage of the screen. Up to 50 %, the card leaves the selected word visible, unless the text is very large and the screen is held sideways.
-
-#### Popup Font Size
-
-Controls the font size used inside the dictionary card.
-
-#### Popup Border
-
-Adjusts the border thickness and darkness.
-
-#### Highlight Styles
-
-Controls the appearance of highlights created through the plugin.
-
-#### Card Transition Animations
-
-Enables or disables popup transition animations. Only on devices that can show them.
+It is off by default: **Context menu > Smart Highlight**.
 
 ---
 
-### Dictionary
+## The Small Menu
 
-#### Dictionary Order
+A small row of buttons beside the word. By default it has **Highlight**, **Note** and **Save**. It works with and without the card, and stands beside the word.
 
-Controls the order in which installed dictionaries are searched.
+It also comes up for a word that you type, or pick in a footnote or an article. Nothing is selected in the book then, so **Highlight** and **Note** are grey.
 
-Tap a dictionary to select it, then use:
+Choose up to five buttons under **Context menu > Small menu buttons**, also from other plugins, or switch the menu off under **Context menu > Enable small menu**.
 
-- **Move up**
-- **Move down**
-
-The dictionary at the top of the list is given priority.
-
-#### Fast Lookups (FastDict)
-
-Turns the FastDict lookup engine on or off. See [Fast Lookups (FastDict)](#fast-lookups-fastdict).
-
----
-
-### Context Menu
-
-#### Buttons Shown in Preview
-
-Controls the text buttons displayed in the dictionary card.
-
-You can:
-
-- Show or hide buttons.
-- Reorder buttons.
-- Rename button labels.
-- Assign custom icons.
-
-The previous/next arrows are in the list, too. Buttons supplied by other plugins are managed separately.
-
-#### Enable Small Menu
-
-Turns the small selection menu on or off.
-
-#### Small Menu Buttons
-
-Choose up to five buttons and configure their order.
-
-#### Other Plugins
-
-Manages buttons supplied by other dictionary plugins.
-
-You can control their visibility, position, text, and icons.
-
-#### Smart Highlight
-
-Turns any selection of two or more words into an instant highlight without opening the dictionary popup.
-
-Smart Highlight is **off by default**.
-
-Single-word selections are not affected.
-
----
-
-### Word Review
-
-Contains the settings for the Word Review feature: where words saved with **Save for review** are stored, when the review card appears, and which words it shows.
-
----
-
-## Popup Styles
-
-Floating Dictionary provides three popup styles. All styles use the same dictionary data and provide the same core functionality. Only the presentation changes.
-
-### Classic
-
-The default style.
-
-A floating card with rounded corners and a footer row of buttons stretched across the available width.
-
-### Kobo
-
-A layout inspired by Kobo's dictionary presentation.
-
-The card displays:
-
-1. The selected word.
-2. The definition.
-3. The dictionary name.
-
-Footer buttons are compact and grouped toward the left.
-
-When multiple dictionary results are available, the result counter is displayed next to the word.
-
-### Kindle
-
-A full-width dictionary panel docked to the screen edge.
-
-It uses square corners and a single line along its top edge.
-
-The Kindle style has the following layout:
-
-- The **headword** is displayed in bold.
-- The **phonetic pronunciation** appears on the same line when provided by the dictionary.
-- The **definition body** is displayed in italics.
-- The **dictionary source** appears at the bottom of the card, below a thin separator line.
-- Configured buttons appear as a row of tabs next to **Dictionary**, following the order configured by the user.
-- Hidden buttons are not displayed.
-- If the tab labels do not fit, spacing is reduced first, and then the font size. Only when even that is not enough do the longest labels lose their ends.
-- Only the previous/next navigation arrows remain in the footer.
-
-The Kindle style always uses **Screen edge** positioning regardless of the saved **Popup position** setting.
-
-When switching back to Classic or Kobo, the previously configured popup position is restored.
-
----
-
-## Footer Buttons and Other Plugins
-
-### Text Buttons
-
-Open:
-
-**Floating Dictionary > Context menu > Buttons shown in preview**
-
-From there you can:
-
-- Show or hide individual buttons.
-- Move buttons up or down.
-- Set a custom **Button Text**.
-- Leave Button Text empty to restore the default single-letter label.
-- Choose a custom icon from those in the folder `floatingdictionary-images` of the plugin, where you can add your own `.svg` files. An icon that is named after its button, in a folder `icons` beside it, is used without being chosen: `highlight`, `wikipedia`, `vocabulary` or `translate`, with `.svg` or `.png` at the end.
-
-The previous/next navigation arrows are in the list, too. Buttons supplied by other plugins are managed elsewhere.
-
-### Buttons from Other Plugins
-
-Open:
-
-**Floating Dictionary > Context menu > Other plugins**
-
-Use **Show buttons from other plugins** as the master switch.
-
-All detected buttons supplied by other plugins are listed with their current position on the card and visibility state. **Move up** and **Move down** also take them past the card's own buttons.
-
-Select a plugin button and configure:
-
-- **Move up**
-- **Move down**
-- **Hide**
-- **Show**
-- **Button text**
-- **Button icon**
-
-When you activate one of these buttons:
-
-1. The Floating Dictionary card closes.
-2. The selected plugin performs its own action.
-3. The highlight of the original word is cleared when the other plugin's window closes.
-
-### Wikipedia and Translate
-
-Wikipedia and Translate require an internet connection.
-
-If Wi-Fi is disabled, KOReader asks whether you want to connect.
-
-If you decline the connection request, the dictionary card remains open.
-
----
-
-## Small Selection Menu
-
-The Small Selection Menu appears when you select text.
-
-By default, it provides actions such as:
-
-- Highlight
-- Note
-- Save
-
-It also comes up for a word that you type, or pick in a footnote or an article. Nothing is selected in the book then, so Highlight and Note are grey.
-
-### Enabling the Menu
-
-Go to:
-
-**Floating Dictionary > Context menu > Enable small menu**
-
-### Choosing Buttons
-
-Go to:
-
-**Floating Dictionary > Context menu > Small menu buttons**
-
-You can select up to **five buttons**.
-
-Available buttons include:
-
-- Text buttons configured under **Buttons shown in preview**
-- Add Note
-- Buttons supplied by other plugins
-
-Buttons supplied by other plugins can have their own **Button Text** for the Small Selection Menu. This text is configured separately from the button text used in the dictionary card.
-
-The menu never displays more than five buttons.
-
-If five buttons are already enabled, you must remove one before adding another.
+For several words, KOReader shows its own menu. It has a button **Save for review** too, as long as the card or the small menu has one.
 
 ---
 
 ## Word Review
 
-Word Review allows you to save words while reading and review them later.
+### Saving
 
-### Saving a Word
+Save a word from the card or the small menu, and a phrase of up to 100 characters from KOReader's menu for several words or from the menu of a highlight. The sentence and the book are saved with it. Words are kept as they are spelt, so that *Polish* and *polish* are two words.
 
-Use **Save for review** from:
+**Word Review > Save destination** decides where the words go: to Word Review, to KOReader's **Vocabulary Builder**, or to both, which is the default.
 
-- The Floating Dictionary card.
-- The Small Selection Menu.
+### The Review Card
 
-### Storage
+When you open a book or wake the device, a card shows a word that you have saved in this book and not mastered yet, in its sentence. **Show meaning** turns it, and you can tick the word off as mastered.
 
-The destination can be configured as:
+Under **Word Review** you can switch both occasions off, or change the **Word source**. With **Both**, a random word from your dictionaries comes when there is no saved one, also when the device wakes up in the file browser.
 
-- **Word Review**
-- **Vocabulary Builder**
-- **Both**
+### The List
 
-The default is **Both**.
+Open **Word Review** in KOReader's menu with the magnifier, in a book or in the file browser. The words are sorted into **This Book**, **All** and **Mastered**.
 
-### Per-Book Review
+- Tap a word for its flashcard, where you can delete it as well.
+- Long-press a word to select several and delete them.
 
-Saved words are associated with the book in which they were saved.
+### Flashcards
 
-The review card can also appear when you open a book or wake the device. It shows a word that you have saved in this book and not mastered yet or, if there is none, a random word from your dictionaries. Under **Word Review** you can switch both occasions off, or choose where the words come from.
+**Flashcards** goes through the words in the order of the list, **Random** in any order. Each card shows a word in its sentence. Tap the card or press a page-turn button for the definition, then choose **Again** or **Got it**. At the end you can repeat the words you did not know.
 
-Word Review is additionally available from the KOReader file browser, where you can manage your saved words.
+### Gestures
+
+KOReader's gesture manager, its quick menus and its profiles offer three actions:
+
+- **Floating Dictionary: saved words**
+- **Floating Dictionary: flashcards**
+- **Floating Dictionary: on/off** (in a book)
 
 ### Where the Words Are Kept
 
@@ -410,22 +160,75 @@ Versions up to 6.2.4 had a file for every book. These are read once and left as 
 
 ---
 
+## Highlight Styles
+
+**Appearance > Highlight styles** takes the place of KOReader's **Highlights** menu and has all of its rows, as well as fifteen more styles: two solid fills, five patterns, an outline and seven underlines.
+
+- Tap the box of a style to use it in the open book.
+- Long-press a style to make it the default for new books.
+- Tap the name of a pattern, outline or underline for its thickness and darkness.
+
+The books themselves name KOReader's closest style next to ours, so that without the plugin your highlights still show, and get their own style back when it returns. Books highlighted with an older version of the plugin get this the next time you open and close them. In PDF files that KOReader writes highlights into, they have the closest style.
+
+---
+
 ## Fast Lookups (FastDict)
 
-KOReader starts another program, sdcv, for every lookup. **FastDict** reads StarDict dictionaries inside KOReader instead, and finds the same entries, also for other forms of a word. See [fastdict](https://github.com/asxelot/fastdict.koplugin) for more information.
+KOReader starts another program, sdcv, for every look-up. **FastDict** reads StarDict dictionaries inside KOReader instead, and finds the same entries, also for other forms of a word. See [fastdict](https://github.com/asxelot/fastdict.koplugin) for more information.
 
-Enable or disable it under:
+sdcv is still used for words that are only spelt alike when nothing else is found, and for dictionaries that FastDict cannot read.
 
-**Floating Dictionary > Dictionary > Fast lookups (FastDict)**
+For each dictionary, FastDict makes an index file (`.fdx`) beside it, or in KOReader's cache folder if it may not write there. That happens at the first look-up, or beforehand with **Dictionary > Fast lookups (FastDict) > Build index caches now**.
 
-sdcv is still used for:
+---
 
-- Words that are only spelt alike, when nothing else is found.
-- Special query syntax.
-- Dictionaries that FastDict cannot read.
-- Lookups that stop FastDict with an error.
+## Settings Reference
 
-For each dictionary, FastDict makes an index file (`.fdx`) beside it, or in KOReader's cache folder if it may not write there. That happens at the first lookup, or beforehand with **Build index caches now**.
+Everything is under **Floating Dictionary** in the menu with the gear wheel. In the file browser, this entry only has Word Review, Check for updates and About.
+
+| Setting | What it does |
+| --- | --- |
+| **Enable Floating Dictionary** | Switches the card on or off. When it is off, KOReader's own window comes instead. The small menu and the review card have switches of their own. |
+| **Check for updates** | See [Updating](#updating). |
+| **Appearance** | |
+| Language | The language of KOReader, unless you choose another one. |
+| Preview font | The font of the book, unless you choose another one. |
+| Popup style | Classic, Kobo or Kindle. |
+| Popup position | Near the word, or always at the top or bottom of the screen. |
+| Card height | The most that the card may take of the screen, from 20 to 70 %. It is no higher than its text, and always has room for two lines of the definition. Up to 50 %, it leaves the word visible, unless the text is very large and the screen is held sideways. |
+| Popup font size | The size of KOReader's dictionary window, unless you choose another one. |
+| Popup border thickness, darkness | The line around the card. |
+| Highlight styles | See [Highlight Styles](#highlight-styles). |
+| Enable card transition animations | Only on devices that can show them. |
+| **Dictionary** | |
+| Dictionary order | Which dictionary comes first on the card. To switch one off, use KOReader's **Dictionary settings > Manage dictionaries**. |
+| Fast lookups (FastDict) | See [Fast Lookups (FastDict)](#fast-lookups-fastdict). |
+| **Context menu** | |
+| Buttons shown in preview | Tick the buttons of the card and put them in order, those of other plugins among them. Without the arrows (**Previous result**, **Next result**), swipe to see the other entries. |
+| Button texts and icons | Your own text or an icon for each button. |
+| Other plugins | See [Buttons from Other Plugins](#buttons-from-other-plugins). |
+| Enable small menu, Small menu buttons | See [The Small Menu](#the-small-menu). |
+| Smart Highlight | See [Smart Highlight](#smart-highlight). |
+| **Word Review** | See [Word Review](#word-review). |
+| **About** | The last message of DisastrousPatience83, who created the plugin, and its version, build and licence. |
+
+Where you tick and order things, tap the box to tick, or the name and then the arrows below to move. **✓** keeps your changes, and **✕** forgets them. With keys, Shift and Press together tick a row, or Left on readers that have few keys.
+
+### Your Own Icons
+
+Put `.svg` files into the folder `floatingdictionary-images` inside the plugin's folder, and they appear under **Button texts and icons**.
+
+An icon can also be named after its button and put into a folder `icons` beside it, and is used without being chosen: `highlight`, `search_book`, `wikipedia`, `vocabulary` or `translate`, with `.svg` or `.png` at the end.
+
+Updates from within KOReader keep both folders, and also icons of ours that you have replaced by your own.
+
+---
+
+## Buttons from Other Plugins
+
+Plugins that add buttons to KOReader's dictionary window have them on the card as well, hidden or greyed out in the same cases. **Context menu > Other plugins** has a switch for all of them, and a list to tick and order them. To put one between the card's own buttons, use **Buttons shown in preview**.
+
+When you tap one on the card, the card closes and the plugin takes over. The word stays marked in the book until the plugin's window is closed. In the small menu, the card stays open. What a plugin does on a long-press of its button is not supported.
 
 ---
 
@@ -433,63 +236,24 @@ For each dictionary, FastDict makes an index file (`.fdx`) beside it, or in KORe
 
 ### Automatic Update
 
-Open:
-
-**Floating Dictionary > Check for updates**
-
-The plugin checks GitHub Releases for a newer version, shows what is new, and installs it if you want. The download is checked and unpacked beside the installed version, which it only replaces as a whole. If anything goes wrong, nothing changes. Your own icons are kept.
+**Floating Dictionary > Check for updates** looks for a new release on GitHub, shows what is new, and installs it if you want. The download is checked and unpacked beside the installed version, which it only replaces as a whole. If anything goes wrong, nothing changes. Your own icons are kept.
 
 This needs KOReader v2025.10 or newer.
 
 ### Manual Update
 
-You can also update manually:
-
-1. Download the new release.
-2. Unzip it.
-3. If you have added icons of your own to the folders `floatingdictionary-images` or `icons`, copy them.
-4. Replace the existing `.koplugin` folder with the new version, and put your icons back.
-5. Restart KOReader.
+1. If you have added icons of your own, copy them from the folders `floatingdictionary-images` and `icons`.
+2. Replace the folder `floatingdictionary.koplugin` by the one from the new release.
+3. Put your icons back, and restart KOReader.
 
 ---
 
 ## Troubleshooting
 
-### My Custom Button Text Is Cut Off
-
-Update to the newest version of Floating Dictionary.
-
-Earlier versions imposed an approximately 80-pixel limit on custom button labels.
-
-Version 6.2.0 removes this limitation and allows the interface to adjust the available space more appropriately.
-
----
-
-### Wikipedia or Translate Does Nothing
-
-Check that your device is connected to the internet.
-
-For Translate, also check KOReader's own translator settings.
-
----
-
-### The Small Selection Menu Does Not Appear
-
-Make sure:
-
-**Context menu > Enable small menu**
-
-is enabled.
-
-In versions before 6.2.0, the Small Selection Menu could not find its own buttons. If you are using one of them, update to the newest version.
-
----
-
-### Display Mode, Select Mode, or Extend Last Highlight Are Missing
-
-These options were removed in version **6.2.0**.
-
-See [CHANGELOG.md](CHANGELOG.md).
+- **The card does not appear:** see whether **Enable Floating Dictionary** is ticked.
+- **The small menu does not appear:** see whether **Context menu > Enable small menu** is ticked, and whether any **Small menu buttons** are.
+- **A word is not found:** tap the heading and choose **Change the word…** to look up another spelling. If a dictionary is missing on the card, see whether it is ticked in KOReader's **Dictionary settings > Manage dictionaries**.
+- **Wikipedia or Translate does nothing:** check the connection. For Translate, also check KOReader's translation settings.
 
 ---
 
@@ -504,7 +268,7 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 1. Set the version in `_meta.lua` and at the top of this file. In `CHANGELOG.md`, put what is under **Unreleased** under the new version and the date, and add its link at the end of the file. Commit.
 2. Run `tools/build_release.sh`. It packs the last commit into `floatingdictionary.koplugin.zip`.
-3. Make a release on GitHub whose tag is the version, such as `v6.2.5`, and attach the zip file. Copy the new part of `CHANGELOG.md` into its description: readers see it before they install the update.
+3. Make a release on GitHub whose tag is the version, such as `v6.5.0`, and attach the zip file. Copy the new part of `CHANGELOG.md` into its description: readers see it before they install the update.
 
 An update leaves every icon alone that is already there. If you redraw one in `floatingdictionary-images`, give the file a new name.
 
@@ -516,6 +280,24 @@ Floating Dictionary is free software under the [GNU Affero General Public Licens
 
 Copyright © 2026 DisastrousPatience83 and the contributors.
 
-- **DisastrousPatience83** created the plugin and wrote it up to version 6.2.4 ([their commits](https://github.com/iamfoz/floating-dictionary.koplugin/commits?author=DisastrousPatience83)).
+- **DisastrousPatience83** created the plugin and wrote it up to version 6.2.4.
 - **[FastDict](https://github.com/asxelot/fastdict.koplugin)** by asxelot is the engine for fast lookups: `dictzip.lua`, `engine.lua`, `stardict.lua`, `parity_dump.lua` and their tests, and the part of `main.lua` that connects them with KOReader. It is under the [GNU General Public License, version 3](LICENSES/GPL-3.0.txt), and so are these parts, with the changes made to them here.
 - The highlight styles began as an adaptation of the patch **[KoreaderHighlights](https://github.com/witnesscloser/KoreaderHighlights)** by witnesscloser. That patch was published without a licence (as of December 2026), so the licence above does not cover what is left of it in `highlightstyles.lua`.
+
+---
+
+## In Memory of DisastrousPatience83
+
+DisastrousPatience83 created Floating Dictionary and gave it freely to everyone. They left this message for its readers, which is also in the plugin, under **Floating Dictionary > About**:
+
+> If you’re reading this, it’s because I’m no longer in this world.
+>
+> I wanted to leave you this message to thank you from the bottom of my heart, everyone in r/koreader. The nights I spent reading your posts, answering questions, and sharing knowledge were some of the best of my life. Knowing there was a place where people help each other and are willing to lend a hand meant everything to me. Thank you for every reply, every idea, and every moment of company. I never felt alone while I was here.
+>
+> As for the plugin, the code is free. Use it with complete freedom. Never limit its features. Take it to levels I could never have reached. If someone decides to continue the project, do it with the same desire to help that it was born with. I’d like it to keep being useful for anyone who needs it.
+>
+> I don’t want this to be a sad goodbye. I’d rather it be a thank you. Take care of this space, keep helping each other, and never stop sharing what you know. I wish you good reads, quiet nights, and if there’s something after this life, I hope to see you again.
+>
+> — u/DisastrousPatience83
+
+Thank you. [Their commits](https://github.com/iamfoz/floating-dictionary.koplugin/commits?author=DisastrousPatience83) are where this plugin began, and it goes on as they wished.
