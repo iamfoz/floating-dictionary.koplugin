@@ -105,10 +105,14 @@ end
 
 -- While a hold timer is pending KOReader's input loop runs no scheduled task, so a
 -- quick touch has to be queued in one go: waiting between "down" and "up" makes a hold.
-function t:tap(a, b)
+function t:push_tap(a, b)
     local x, y = xy(a, b)
     push("down", x, y)
     push("up", x, y)
+end
+
+function t:tap(a, b)
+    self:push_tap(a, b)
     self:wait(0.45)
 end
 
@@ -123,8 +127,20 @@ function t:hold(a, b, seconds)
     self:wait(0.5)
 end
 
--- Long-press on box a, drag to box b, lift.
-function t:hold_drag(a, b)
+-- Long-press on a box, and a tap at x, y the given time after the finger is lifted.
+function t:hold_and_tap(box, seconds, x, y)
+    local hold_x, hold_y = xy(box)
+    push("down", hold_x, hold_y)
+    self:wait(0.8)
+    push("up", hold_x, hold_y)
+    if seconds > 0 then
+        self:wait(seconds)
+    end
+    self:tap(x, y)
+end
+
+-- Long-press on box a, drag to box b, rest there for some time, lift.
+function t:hold_drag(a, b, rest)
     local x1, y1 = xy(a)
     local x2, y2 = xy(b)
     push("down", x1, y1)
@@ -133,7 +149,10 @@ function t:hold_drag(a, b)
         push("move", x1 + (x2 - x1) * i / 8, y1 + (y2 - y1) * i / 8)
         self:wait(0.05)
     end
-    self:wait(0.2)
+    -- KOReader leaves movements out that follow each other too quickly. No finger is still, so there is always another one.
+    self:wait(0.25)
+    push("move", x2, y2)
+    self:wait(rest or 0.2)
     push("up", x2, y2)
     self:wait(0.6)
 end
@@ -147,10 +166,21 @@ function t:swipe(x1, y1, x2, y2)
     self:wait(0.6)
 end
 
+-- A finger that drags something along, and rests before it is lifted.
+function t:drag(x1, y1, x2, y2)
+    push("down", x1, y1)
+    for i = 1, 6 do
+        push("move", x1 + (x2 - x1) * i / 6, y1 + (y2 - y1) * i / 6)
+    end
+    self:wait(1)
+    push("up", x2, y2)
+    self:wait(0.3)
+end
+
 -- Sends a key press by KOReader key name, e.g. "RPgFwd", "Back".
-function t:key(name)
+function t:key(name, modifier)
     local Key = require("device/key")
-    UIManager:sendEvent(Event:new("KeyPress", Key:new(name, {})))
+    UIManager:sendEvent(Event:new("KeyPress", Key:new(name, modifier and { [modifier] = true } or {})))
     self:wait(0.3)
 end
 
@@ -162,6 +192,21 @@ end
 function t:broadcast(name, ...)
     UIManager:broadcastEvent(Event:new(name, ...))
     self:wait(0.2)
+end
+
+-- How often the whole screen flashes (black, on e-ink) while fn() runs.
+function t:count_flashes(fn)
+    local real, n = UIManager._refresh, 0
+    UIManager._refresh = function(self, mode, region, ...)
+        if mode == "full" and (not region or region.w == Screen:getWidth() and region.h == Screen:getHeight()) then
+            n = n + 1
+        end
+        return real(self, mode, region, ...)
+    end
+    fn()
+    self:wait(0.2)
+    UIManager._refresh = real
+    return n
 end
 
 -- Looking at the app -------------------------------------------------------------
@@ -187,9 +232,9 @@ function t:plugin()
     return host and host.floatingdictionary
 end
 
--- The dictionary card on top, and what it shows.
+-- The card on the screen, of a look-up or with a word to review, and what it shows.
 function t:card()
-    return self:plugin().current_popup
+    return self:plugin().current_popup or self:plugin().review_card
 end
 
 function t:card_shows(text)
@@ -269,6 +314,17 @@ function t:show_entry(definition, fields)
     self:wait(0.3)
 end
 
+function t:card_trail()
+    local texts = {}
+    local trail = self:card() and self:card().trail
+    self:walk(trail or {}, function(w)
+        if w[1] == nil and type(w.text) == "string" then
+            texts[#texts + 1] = w.text
+        end
+    end)
+    return table.concat(texts)
+end
+
 function t:close_card()
     self:plugin():popCard()
     self:wait(0.1)
@@ -302,6 +358,57 @@ end
 
 function t:small_menu()
     return self:plugin().action_menu_popup
+end
+
+-- Installs a dictionary: its folder, the lines of its .ifo file that differ from the usual ones, { word, text } pairs in the
+-- order of the alphabet, and maybe { word, number of its entry } pairs for other words that lead to an entry. KOReader knows it
+-- from the next t:reload_dictionaries() on.
+function t:write_dictionary(folder, ifo, entries, synonyms)
+    local dir = self:ui().dictionary.data_dir .. "/" .. folder
+    require("util").makePath(dir)
+    local index, texts, offset = {}, {}, 0
+    local function number(n)
+        return string.char(math.floor(n / 2 ^ 24) % 256, math.floor(n / 2 ^ 16) % 256, math.floor(n / 2 ^ 8) % 256, n % 256)
+    end
+    for i, entry in ipairs(entries) do
+        index[i] = entry[1] .. "\0" .. number(offset) .. number(#entry[2])
+        texts[i] = entry[2]
+        offset = offset + #entry[2]
+    end
+    index = table.concat(index)
+    local others = {}
+    for i, synonym in ipairs(synonyms or {}) do
+        others[i] = synonym[1] .. "\0" .. number(synonym[2] - 1)
+    end
+    if synonyms then
+        ifo = ifo .. "\nsynwordcount=" .. #synonyms
+    end
+    for extension, content in pairs({
+        idx = index,
+        syn = synonyms and table.concat(others),
+        dict = table.concat(texts),
+        ifo = "StarDict's dict ifo file\nversion=2.4.2\n" .. ifo .. "\nwordcount=" .. #entries
+            .. "\nidxfilesize=" .. #index .. "\nsametypesequence=m\n",
+    }) do
+        local file = assert(io.open(dir .. "/" .. folder .. "." .. extension, "wb"))
+        file:write(content)
+        file:close()
+    end
+end
+
+-- KOReader reads its folders of dictionaries once. This makes it do so again, as after a restart.
+function t:reload_dictionaries()
+    local dictionary = self:ui().dictionary
+    local user = dictionary.updateSdcvDictNamesOptions -- the plugin has a wrapper around init()
+    local is_found
+    for i = 1, 60 do
+        if debug.getupvalue(user, i) == "available_ifos" then
+            debug.setupvalue(user, i, false)
+            is_found = true
+        end
+    end
+    assert(is_found, "KOReader keeps its list of dictionaries somewhere else")
+    dictionary:init()
 end
 
 -- The words saved for review in the open book, by key, as they are on the disk.
@@ -426,6 +533,11 @@ function t:texts(only_top)
     return out
 end
 
+-- A text without the invisible marks that KOReader puts around names in another script.
+function t:plain(text)
+    return (text:gsub("\226\129[\166-\169]", ""))
+end
+
 -- nth string matching a Lua pattern
 function t:find_text(pattern, nth, only_top)
     local n = 0
@@ -450,6 +562,11 @@ end
 
 -- The button in the footer of the card for an action such as "translate".
 function t:action_button(id)
+    local card = self:card()
+    if card and card.buttons then
+        return card.buttons[id]
+    end
+    -- up to version 6.3
     local index, label, n = nil, nil, 0
     for i, action in ipairs(self:plugin():getVisibleActions()) do
         if action.id == id then
@@ -616,6 +733,20 @@ function t:crawl_menu()
     return rows, errors
 end
 
+-- The number of the row that reads like this, or else of the first one with this in it.
+local function find_label(menu, label)
+    local index
+    for i, item in ipairs(menu.item_table) do
+        local text = item.text or (item.text_func and item.text_func(menu))
+        if text == label then
+            return i
+        elseif not index and type(text) == "string" and text:find(label, 1, true) then
+            index = i
+        end
+    end
+    return index
+end
+
 -- Opens the real menu and taps its way to a sub-menu, matching rows by plain text.
 function t:open_menu(...)
     local host = self:ui() or self:fm()
@@ -628,12 +759,8 @@ function t:open_menu(...)
         end)
     end
     local function find_row(label)
-        for _, item in ipairs(menu.item_table) do
-            local text = item.text or (item.text_func and item.text_func(menu))
-            if type(text) == "string" and text:find(label, 1, true) then
-                return item
-            end
-        end
+        local index = find_label(menu, label)
+        return index and menu.item_table[index]
     end
     local labels = { ... }
     for tab = 1, #menu.tab_item_table do
@@ -657,18 +784,16 @@ end
 
 -- Screen box of a row of the open menu; turns the pages of the menu as needed.
 function t:row_box(menu, label)
-    for i, item in ipairs(menu.item_table) do
-        local text = item.text or (item.text_func and item.text_func(menu))
-        if type(text) == "string" and text:find(label, 1, true) then
-            local page = math.floor((i - 1) / menu.perpage) + 1
-            if menu.page ~= page then
-                menu:onGotoPage(page)
-                self:wait(0.2)
-            end
-            for _, row in ipairs(menu.item_group) do
-                if rawget(row, "item") == item then
-                    return row.dimen
-                end
+    local index = find_label(menu, label)
+    if index then
+        local page = math.floor((index - 1) / menu.perpage) + 1
+        if menu.page ~= page then
+            menu:onGotoPage(page)
+            self:wait(0.2)
+        end
+        for _, row in ipairs(menu.item_group) do
+            if rawget(row, "item") == menu.item_table[index] then
+                return row.dimen
             end
         end
     end
@@ -689,6 +814,82 @@ function t:row_texts(menu)
         texts[i] = item.text or (item.text_func and item.text_func(menu)) or "?"
     end
     return texts
+end
+
+-- KOReader's window in which a list is put in order. Its rows are found by their text.
+local function sort_window()
+    for i = #UIManager._window_stack, 1, -1 do -- a message may be above it
+        local window = UIManager._window_stack[i].widget
+        if window.footer_ok and window.footer_last_down then
+            return window
+        end
+    end
+    error("no list is open")
+end
+
+local function sort_rows()
+    local rows = {}
+    t:walk(sort_window(), function(w)
+        if rawget(w, "checkmark_widget") and rawget(w, "item") then
+            rows[#rows + 1] = w
+        end
+    end)
+    return rows
+end
+
+local function sort_row(text)
+    for _, row in ipairs(sort_rows()) do
+        if row.item.text:find(text, 1, true) then
+            return row
+        end
+    end
+    t:check(false, "no row of the list reads " .. text)
+end
+
+-- "+Highlight, -Wikipedia, Rig English": what the window shows, with + and - for ticks.
+function t:sort_state()
+    local texts = {}
+    for i, row in ipairs(sort_rows()) do
+        local is_ticked = row.item.checked_func and row.item.checked_func()
+        texts[i] = (is_ticked == nil and "" or is_ticked and "+" or "-") .. row.item.text
+    end
+    return table.concat(texts, ", ")
+end
+
+function t:sort_tick(text)
+    local row = sort_row(text)
+    if row then
+        self:tap(row.checkmark_widget.dimen)
+        self:wait(0.2)
+    end
+end
+
+-- steps: how many places down, or up if it is negative. Taps ✓ to put the row down.
+function t:sort_move(text, steps)
+    local row = sort_row(text)
+    if row then
+        self:tap(row.dimen.x + row.dimen.w / 2, row.dimen.y + row.dimen.h / 2)
+        self:wait(0.2)
+        for _ = 1, math.abs(steps) do
+            local window = sort_window()
+            self:tap((steps > 0 and window.footer_last_down or window.footer_first_up).dimen)
+            self:wait(0.15)
+        end
+        self:tap(sort_window().footer_ok.dimen)
+        self:wait(0.2)
+    end
+end
+
+-- ✓ or ✕. Newer versions of KOReader ask before they drop changes.
+function t:sort_close(keeps_changes)
+    local window = sort_window()
+    self:tap(window[keeps_changes and "footer_ok" or "footer_cancel"].dimen)
+    self:wait(0.3)
+    if not keeps_changes and self:top() ~= window and self:find_text("^Discard$") then
+        self:tap_text("^Discard$")
+        self:wait(0.3)
+        return true -- it has asked
+    end
 end
 
 -- One of the plugin's own modules, by the name that main.lua gives it.
@@ -732,4 +933,13 @@ co = coroutine.create(function()
         UIManager:quit(t.fails == 0 and 0 or 3)
     end)
 end)
-UIManager:scheduleIn(1.2, resume)
+-- Starts when the book, or the file browser, has been open for a second. Before that, KOReader ignores all input, and it
+-- and the plugin still have things to do. How long KOReader takes to start depends on what else the computer is doing.
+local function start()
+    if t:ui() or t:fm() then
+        UIManager:scheduleIn(1, resume)
+    else
+        UIManager:scheduleIn(0.1, start)
+    end
+end
+UIManager:scheduleIn(0.1, start)
