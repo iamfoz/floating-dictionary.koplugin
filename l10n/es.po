@@ -10,9 +10,6 @@ msgstr ""
 msgid "    Button Text: %1"
 msgstr "    Texto del botón: %1"
 
-msgid "%1 (thickness: %2)"
-msgstr "%1 (%2)"
-
 msgid "%1 - %2"
 msgstr "%1 - %2"
 
@@ -111,6 +108,9 @@ msgstr "Clásico"
 
 msgid "Close"
 msgstr "Cerrar"
+
+msgid "Colour, note marker and more"
+msgstr "Color, marcador de notas y más"
 
 msgid "Context"
 msgstr "Contexto"
@@ -268,8 +268,8 @@ msgstr "Resaltar"
 msgid "Highlight styles"
 msgstr "Estilos de subrayado"
 
-msgid "How dark or light this style's lines/dots are, from 0 (very light) to 1 (solid dark)."
-msgstr "Lo oscuras o claras que son las líneas o puntos de este estilo, de 0 (muy claro) a 1 (oscuro sólido)."
+msgid "How dark this style is drawn, from 0.1 (very light) to 1 (solid)."
+msgstr "Intensidad con la que se dibuja este estilo, de 0.1 (muy claro) a 1 (sólido)."
 
 msgid "Kindle"
 msgstr "Kindle"

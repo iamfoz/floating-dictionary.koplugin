@@ -434,9 +434,57 @@ function t:grey(x, y)
     return Screen.bb:getPixel(x, y):getColor8().a
 end
 
+-- Its colour, as the reader sees it: also in KOReader's night mode, where the buffer holds the opposite.
+function t:rgb(x, y)
+    local px, py = Screen.bb:getPhysicalCoordinates(x, y)
+    local color = Screen.bb:getPixelP(px, py)[0]:getColorRGB24()
+    return color.r, color.g, color.b
+end
+
+function t:repaint()
+    UIManager:setDirty(self:ui().dialog, "ui")
+    UIManager:forceRePaint()
+end
+
 -- Is the word at this box shown as selected (grey behind it)? No window may cover it.
 function t:is_marked(box)
     return self:grey(box.x + 1, box.y + 2) < 250
+end
+
+-- Highlights the text between two boxes with KOReader's own code. fields: drawer, color, note.
+-- Returns its number in the list of highlights.
+function t:highlight(from, to, fields)
+    local ui = self:ui()
+    local function centre(box)
+        return { x = box.x + box.w / 2, y = box.y + box.h / 2 }
+    end
+    local selected = ui.document:getTextFromPositions(centre(from), centre(to))
+    for key, value in pairs(fields) do
+        selected[key] = value
+    end
+    ui.highlight.selected_text = selected
+    local index = ui.highlight:saveHighlight(false)
+    ui.highlight:clear()
+    return index
+end
+
+-- Closes the book as a reader does, which saves it. (The end of a scenario does not.)
+function t:close_book()
+    self:close_windows()
+    self:ui():handleEvent(Event:new("Home"))
+    self:wait(0.8)
+end
+
+-- Closes everything that lies over the book.
+function t:close_windows()
+    while UIManager._window_stack[2] do
+        local widget = self:top()
+        if widget.onClose then
+            widget:onClose()
+        end
+        UIManager:close(widget)
+    end
+    self:wait(0.2)
 end
 
 -- Menus ----------------------------------------------------------------------------
@@ -517,8 +565,8 @@ function t:open_menu(...)
     return menu
 end
 
--- Taps a row of the open menu, turning its pages as needed.
-function t:tap_row(menu, label)
+-- Screen box of a row of the open menu; turns the pages of the menu as needed.
+function t:row_box(menu, label)
     for i, item in ipairs(menu.item_table) do
         local text = item.text or (item.text_func and item.text_func(menu))
         if type(text) == "string" and text:find(label, 1, true) then
@@ -529,13 +577,20 @@ function t:tap_row(menu, label)
             end
             for _, row in ipairs(menu.item_group) do
                 if rawget(row, "item") == item then
-                    self:tap(row.dimen)
-                    return true
+                    return row.dimen
                 end
             end
         end
     end
-    return self:check(false, "no menu row to tap reads " .. label)
+    self:check(false, "no menu row to touch reads " .. label)
+end
+
+function t:tap_row(menu, label)
+    local box = self:row_box(menu, label)
+    if box then
+        self:tap(box)
+        return true
+    end
 end
 
 function t:row_texts(menu)
