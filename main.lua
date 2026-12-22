@@ -19,9 +19,9 @@ local userpatch = require("userpatch")
 -- The plugin's own modules. KOReader keeps the modules of all plugins in one
 -- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
 -- without looking at theirs, and theirs are put back afterwards.
-local L10n, TextUtil, CardHtml, Card, HighlightStyles, Updater, WordStore, WordReview, engine_mod
+local L10n, TextUtil, CardHtml, Card, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
 do
-	local names = { "l10n", "textutil", "cardhtml", "card", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordreview" }
+	local names = { "l10n", "textutil", "cardhtml", "card", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordreview", "floatingdictionary_about" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil
@@ -38,6 +38,8 @@ do
 	-- The words saved for review, and the screens that show them.
 	WordStore = require("wordstore")
 	WordReview = require("wordreview")
+	-- "About": the author's words, and the version.
+	AboutPanel = require("floatingdictionary_about")
 	-- FastDict, the StarDict engine that answers lookups inside KOReader.
 	engine_mod = require("engine")
 	for _, name in ipairs(names) do
@@ -909,8 +911,7 @@ function FloatingDictionary:showAbout()
 		table.insert(lines, T(_("Version %1 is installed and starts with KOReader's next restart."), next_version))
 	end
 	table.insert(lines, T(_("Updates are checked at: %1"), repo_url))
-	-- Required here and not at the top: this file is close to LuaJIT's limit of 200 locals.
-	require("floatingdictionary_about").show(table.concat(lines, "\n"))
+	AboutPanel.show(table.concat(lines, "\n"))
 end
 
 -- Settings menu, reorganized into logical groups -------------------------

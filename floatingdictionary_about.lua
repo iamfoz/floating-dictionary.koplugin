@@ -130,14 +130,16 @@ function About.show(version_text)
 	local avail_h = content_h - footer:getSize().h
 
 	-- Logo: lines left-aligned inside their own block, so the bars line up;
-	-- the block itself is centered.
-	local logo_block = VerticalGroup:new({ align = "left" })
+	-- the block itself is centered. It is a letter: an interface that runs from
+	-- right to left does not turn it round.
+	local logo_block = VerticalGroup:new({ align = "left", allow_mirroring = false })
 	for _i, line in ipairs(LOGO_LINES) do
 		logo_block[#logo_block + 1] = TextWidget:new({
 			text = line,
 			face = Font:getFace("cfont", 30),
 			bold = true,
 			max_width = content_w,
+			para_direction_rtl = false,
 		})
 	end
 
@@ -166,6 +168,7 @@ function About.show(version_text)
 			face = Font:getFace("cfont", 16),
 			width = inner_w,
 			alignment = "center",
+			auto_para_direction = true,
 		})
 	end
 
@@ -179,6 +182,7 @@ function About.show(version_text)
 				face = Font:getFace("cfont", 20),
 				width = inner_w,
 				alignment = "center",
+				auto_para_direction = true,
 			})
 		end
 	end
