@@ -97,6 +97,22 @@ local FULL_WIDTH_END = set("。！？") -- not followed by a space
 local CLOSING = set([["')]}»›”’」』）]])
 local OPENING = set([["'([{«‹“‘„‚「『（¿¡—–-]])
 local SPACES = set(" \t\r\n\194\160\226\128\175")
+local BETWEEN_WORDS = set("—–…　。、，．！？：；「」『』（）《》〈〉【】") -- without any space
+
+--- How many words a text has: "well-known" is one, and so is "river." with its mark. Chinese, Japanese and Thai do not
+-- put anything between words, so that a text in these languages counts as one up to the next punctuation mark.
+function TextUtil.countWords(text)
+	local count, is_inside_word = 0, false
+	for _, char in ipairs(chars_of(text)) do
+		if SPACES[char] or BETWEEN_WORDS[char] then
+			is_inside_word = false
+		elseif not is_inside_word and not char:match("^[%p%c]$") and not OPENING[char] and not CLOSING[char] then
+			is_inside_word = true
+			count = count + 1
+		end
+	end
+	return count
+end
 
 -- Titles that stand before a name, in the languages of the plugin and some more.
 local TITLES = {}

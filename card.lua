@@ -713,9 +713,10 @@ function Card:init()
 	else
 		y = self.anchor_top and edge_margin or screen_height
 	end
-	y = math.max(edge_margin, math.min(y, screen_height - edge_margin - self.height))
+	y = math.floor(math.max(edge_margin, math.min(y, screen_height - edge_margin - self.height)))
+	self.area = Geom:new({ x = side_margin, y = y, w = self.width, h = self.height }) -- known before it is painted
 	self[1] = VerticalGroup:new({
-		VerticalSpan:new({ width = math.floor(y) }),
+		VerticalSpan:new({ width = y }),
 		card_row,
 	})
 end
@@ -1525,12 +1526,11 @@ end
 -- and corners. As narrow as its longest label, and centred on the text as far
 -- as the screen allows.
 local SmallMenu = InputContainer:extend({
-	actions = nil, -- ordered list of { text = "...", callback = function() ... end }
-	anchor_top = false, -- true floats above the selection; false (default) floats below it
-	boxes = nil, -- selection boxes (screen-space, same shape showDict/onLookupWord receive), used to hug the card to the actual selection instead of a screen edge
-	popup_position_mode = nil, -- "near_word" (default) or "screen_edge" -- see the matching field on Card above; accepted for compatibility but NOT used by this menu: it always hugs the selection, even in "screen_edge" mode (only the dictionary card goes to the edge)
+	actions = nil, -- ordered list of { text = "...", disabled = ..., callback = function() ... end }
+	boxes = nil, -- selection boxes (screen-space, same shape showDict/onLookupWord receive): it always stands beside the selection, also while the card is at the edge of the screen
+	neighbour = nil, -- the area of the card or of KOReader's own dictionary window, see moveAside
 	close_callback = nil,
-	plugin = nil, -- the owning FloatingDictionary instance; used to (a) read the dictionary's own font, and (b) find the dictionary card's current dimen so taps over it aren't swallowed and this menu never overlaps it unnecessarily
+	plugin = nil, -- the owning FloatingDictionary instance; used to (a) read the dictionary's own font, and (b) find the dictionary card's current dimen so taps over it aren't swallowed
 	style_id = nil, -- popup presentation style id; see getPopupStyleLayout
 	border_thickness = nil, -- falls back to POPUP_BORDER_THICKNESS_DEFAULT
 	border_color = nil, -- falls back to POPUP_BORDER_DARKNESS_DEFAULT's color
@@ -1561,7 +1561,6 @@ function SmallMenu:init()
 		}
 	end
 
-	local edge_margin = layout.card_outer_bottom_margin
 	local border_thickness = self.border_thickness or POPUP_BORDER_THICKNESS_DEFAULT
 	local border_color = self.border_color or Blitbuffer.Color8(math.floor((1 - POPUP_BORDER_DARKNESS_DEFAULT) * 255 + 0.5))
 	local font_size = self.font_size or UI_FONT_SIZE
@@ -1637,6 +1636,7 @@ function SmallMenu:init()
 			width = row_width,
 			no_truncate = true,
 			height = row_height,
+			disabled = action.disabled,
 			show_parent = self,
 			callback = action.callback,
 		})
@@ -1664,119 +1664,70 @@ function SmallMenu:init()
 		VerticalGroup:new(rows),
 	})
 
-	local card_size = self.card:getSize()
-	local card_w = card_size.w or 0
-	local card_h = card_size.h or 0
-	local screen_margin = layout.card_outer_side_margin
+	self.margin = layout.card_outer_side_margin -- to the edges of the screen
+	self:moveAside(self.neighbour)
+end
 
-	-- Bounding box of the actual selection, in screen coordinates (same
-	-- boxes showDict/onLookupWord receive): lets the card hug the selection
-	-- itself -- just above or just below it -- instead of floating all the
-	-- way at the screen edge like the full-width dictionary card does.
-	-- Always computed, regardless of popup_position_mode: the "screen_edge"
-	-- mode only applies to the big dictionary card. This small menu keeps
-	-- hugging the selection even then -- otherwise, with the dictionary
-	-- card flush against one edge, the menu was pushed to the *opposite*
-	-- screen edge, far away from the selected word (bug report).
-	local sel_top, sel_bottom, sel_left, sel_right = getSelectedArea(self.boxes)
-
-	-- The dictionary card's own current on-screen rectangle, when available,
-	-- so tier 2/3 below can avoid actually overlapping it ("sin
-	-- reemplazarlo"). Not always present (e.g. very first paint before the
-	-- dictionary card has ever been drawn), in which case every dict-overlap
-	-- check below simply treats it as "no dictionary to avoid".
-	local dict_popup = self.plugin and self.plugin.current_popup
-	local dict_dimen = dict_popup and dict_popup.container and dict_popup.container.dimen
-
-	local function overlapsDict(y)
-		if not dict_dimen then
-			return false
-		end
-		local card_top, card_bottom = y, y + card_h
-		local dict_top, dict_bottom = dict_dimen.y, dict_dimen.y + dict_dimen.h
-		return card_top < dict_bottom and card_bottom > dict_top
+-- Goes to a place beside the selected text where it leaves the text visible and, if there is any room for that, the area
+-- of the other window as well: on the other side of the text, or on the same side, this or that side of the window.
+-- It stays where it is as long as it is not in the way there. Returns whether it has moved.
+function SmallMenu:moveAside(neighbour)
+	local width, height = self.card:getSize().w, self.card:getSize().h
+	local function leavesFree(y, top, bottom)
+		return y + height <= top or y >= bottom
+	end
+	local function leavesWindowFree(y)
+		return not neighbour or leavesFree(y, neighbour.y, neighbour.y + neighbour.h)
+	end
+	if self.y and leavesWindowFree(self.y) then
+		return false
+	end
+	local min, max_x, max_y = self.margin, Screen:getWidth() - self.margin - width, Screen:getHeight() - self.margin - height
+	local top, bottom, left, right = getSelectedArea(self.boxes)
+	if not top then
+		top, bottom, left, right = min, min, 0, Screen:getWidth()
 	end
 
-	local target_x, target_y
-	if sel_left and sel_right and sel_top and sel_bottom then
-		-- Hugging gap between the card and the selection -- small on
-		-- purpose, so the card reads as pointing at the selection rather
-		-- than floating independently of it.
-		local gap = Screen:scaleBySize(8)
-
-		target_x = sel_left + (sel_right - sel_left) / 2 - card_w / 2
-		target_x = math.max(screen_margin, math.min(target_x, screen_width - card_w - screen_margin))
-
-		-- Positioning priority (see feature request #4):
-		--   1. Opposite side from the dictionary (the normal case).
-		--   2. Same side as the dictionary, stacked next to its card
-		--      instead of overlapping it.
-		--   3. Overlap the selection itself, but stay fully on screen.
-		--   4. Centered on the selection, as an absolute last resort.
-		local top_candidate = sel_top - gap - card_h
-		local bottom_candidate = sel_bottom + gap
-		local fits_top = top_candidate >= screen_margin
-		local fits_bottom = (bottom_candidate + card_h) <= (screen_height - screen_margin)
-
-		if self.anchor_top and fits_top and not overlapsDict(top_candidate) then
-			-- Tier 1, anchored top.
-			target_y = top_candidate
-		elseif not self.anchor_top and fits_bottom and not overlapsDict(bottom_candidate) then
-			-- Tier 1, anchored bottom.
-			target_y = bottom_candidate
-		else
-			-- Tier 2: try the dictionary's own side instead, stacked flush
-			-- against its card rather than on top of it.
-			local same_side_candidate = self.anchor_top and bottom_candidate or top_candidate
-
-			if overlapsDict(same_side_candidate) then
-				if same_side_candidate < dict_dimen.y then
-					same_side_candidate = dict_dimen.y - gap - card_h
-				else
-					same_side_candidate = dict_dimen.y + dict_dimen.h + gap
-				end
-			end
-
-			local same_side_fits = same_side_candidate >= screen_margin
-				and (same_side_candidate + card_h) <= (screen_height - screen_margin)
-				and not overlapsDict(same_side_candidate)
-
-			if same_side_fits then
-				target_y = same_side_candidate
-			else
-				-- Tier 3: no side has room without either running off
-				-- screen or replacing the dictionary card -- allow
-				-- overlapping the selection itself instead, clamped fully
-				-- on screen (this is what "superponerse parcialmente" means
-				-- here: the card stays whole and visible, just possibly
-				-- over the highlighted text).
-				target_y = self.anchor_top and top_candidate or bottom_candidate
-				target_y = math.max(screen_margin, math.min(target_y, screen_height - card_h - screen_margin))
-
-				-- Tier 4: even a fully on-screen position isn't enough room
-				-- (card taller than the whole usable screen height, an
-				-- extreme edge case) -- center directly on the selection.
-				if card_h > (screen_height - 2 * screen_margin) then
-					target_y = sel_top + (sel_bottom - sel_top) / 2 - card_h / 2
-					target_y = math.max(screen_margin, math.min(target_y, screen_height - card_h - screen_margin))
-				end
-			end
+	local gap = Screen:scaleBySize(8) -- less if it does not fit otherwise
+	local function getPlaceAbove(area_top)
+		return math.max(min, area_top - gap - height)
+	end
+	local function getPlaceBelow(area_bottom)
+		return math.min(max_y, area_bottom + gap)
+	end
+	local is_above = neighbour ~= nil and neighbour.y < top -- is the other window?
+	local places = is_above and { getPlaceBelow(bottom), getPlaceAbove(top), getPlaceAbove(neighbour.y) }
+		or { getPlaceAbove(top), getPlaceBelow(bottom), neighbour and getPlaceBelow(neighbour.y + neighbour.h) }
+	local x, y = math.max(min, math.min((left + right - width) / 2, max_x)), nil
+	for _, place in ipairs(places) do
+		if not y and leavesFree(place, top, bottom) and leavesWindowFree(place) then
+			y = place
 		end
-	else
-		-- No usable selection boxes (shouldn't normally happen, but keep a
-		-- safe fallback): behave like before, anchored near the screen edge
-		-- opposite whichever edge_margin gives, centered horizontally.
-		target_x = math.max(screen_margin, (screen_width - card_w) / 2)
-		target_y = self.anchor_top and edge_margin or (screen_height - card_h - edge_margin)
+	end
+	if not y then
+		-- To the right or to the left of the text, at the edge of the screen where the window leaves more room.
+		y = neighbour and neighbour.y < Screen:getHeight() - neighbour.y - neighbour.h and max_y or min
+		if right + gap <= max_x then
+			x = right + gap
+		elseif left - gap - width >= min then
+			x = left - gap - width
+		end
 	end
 
+	x, y = math.floor(x), math.floor(y)
+	if self.x == x and self.y == y then
+		return false
+	end
+	self.x, self.y = x, y
 	self[1] = VerticalGroup:new({
-		VerticalSpan:new({ width = math.floor(target_y) }),
+		VerticalSpan:new({ width = y }),
 		HorizontalGroup:new({
-			HorizontalSpan:new({ width = math.floor(target_x) }),
+			allow_mirroring = false, -- in a right-to-left interface
+			HorizontalSpan:new({ width = x }),
 			self.card,
 		}),
 	})
+	return true
 end
 
 function SmallMenu:onShow()
@@ -1787,15 +1738,20 @@ end
 
 
 function SmallMenu:onCloseWidget()
-	UIManager:setDirty(self, function()
-		return "partial", self.card.dimen
-	end)
+	if self.card.dimen then -- it has been painted
+		UIManager:setDirty(nil, "partial", self.card.dimen:copy()) -- it may be shown again somewhere else, see moveAside
+	end
 end
 
-function SmallMenu:onClose()
+-- key: "Back", if that has closed it. One press closes the card as well, and leads back to the book.
+function SmallMenu:onClose(_arg, key)
 	UIManager:close(self)
 	if self.close_callback then
-		return self.close_callback()
+		self.close_callback()
+	end
+	local card = key and self.plugin and self.plugin.current_popup
+	if card and UIManager:isWidgetShown(card) then
+		card:onClose()
 	end
 	return true
 end
@@ -1869,10 +1825,10 @@ function SmallMenu:onTapClose(_arg, ges)
 		return false
 	end
 
-	-- 1. Tap landed on our own card (one of its buttons): let it fall
-	-- through to the button's own tap handling.
+	-- 1. Tap landed on our own card. Its buttons have had their chance, so it
+	-- was beside them: not a tap for the dictionary card, which would close.
 	if self.card and self.card.dimen and not ges.pos:notIntersectWith(self.card.dimen) then
-		return false
+		return true
 	end
 
 	-- 2. Tap landed on the dictionary card shown alongside this menu (its

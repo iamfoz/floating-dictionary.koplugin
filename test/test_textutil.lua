@@ -116,3 +116,14 @@ T.add("textutil: the marks around a word go, those inside it stay", function()
         T.eq(TextUtil.trimPunctuation(text), expected, text)
     end
 end)
+
+T.add("textutil: words are counted without their marks", function()
+    for text, count in pairs({
+        [""] = 0, [" … "] = 0, ["—"] = 0,
+        ["river"] = 1, ["river."] = 1, ["“river”"] = 1, ["¿río?"] = 1, ["— river"] = 1, ["river —"] = 1, ["well-known"] = 1, ["don’t"] = 1,
+        ["the river"] = 2, ["the\194\160river"] = 2, ["the\nriver"] = 2, ["Mr. Smith"] = 2, ["niño, sí"] = 2, ["river—the"] = 2,
+        ["川は大きな自然の流れです。"] = 1, ["日本語の辞書です。川は"] = 2, ["「はい」と言った"] = 2,
+    }) do
+        T.eq(TextUtil.countWords(text), count, text)
+    end
+end)

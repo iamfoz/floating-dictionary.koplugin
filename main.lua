@@ -20,9 +20,9 @@ local userpatch = require("userpatch")
 -- The plugin's own modules. KOReader keeps the modules of all plugins in one
 -- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
 -- without looking at theirs, and theirs are put back afterwards.
-local L10n, TextUtil, CardHtml, Card, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
+local L10n, TextUtil, CardHtml, Card, PluginButtons, HighlightStyles, Updater, WordStore, WordReview, AboutPanel, engine_mod
 do
-	local names = { "l10n", "textutil", "cardhtml", "card", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordreview", "floatingdictionary_about" }
+	local names = { "l10n", "textutil", "cardhtml", "card", "pluginbuttons", "highlightstyles", "dictzip", "stardict", "engine", "updater", "wordstore", "wordreview", "floatingdictionary_about" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil
@@ -32,6 +32,8 @@ do
 	-- The dictionary card and the small menu, and the page that shows an entry.
 	CardHtml = require("cardhtml")
 	Card = require("card")
+	-- What other plugins add to KOReader's dictionary window.
+	PluginButtons = require("pluginbuttons")
 	-- The extra highlight styles, their settings and their menu.
 	HighlightStyles = require("highlightstyles")
 	-- Checks GitHub Releases for a newer version and installs it.
@@ -60,11 +62,6 @@ local SETTING_ANIMATIONS_ENABLED = "floatingdictionary_animations_enabled"
 -- KOReader's dictionary are installed once per run of KOReader. What they need is
 -- kept here.
 --
--- Buttons registered by other plugins (e.g. X-Ray) via the modern
--- ReaderDictionary:addToDictButtons API, keyed by spec.id. Read by
--- discoverExternalButtons(), written by the addToDictButtons patch.
-local modern_plugin_buttons_shared = {}
-
 -- See patchFastDict().
 local fastdict_shared = {
 	engine = nil,
@@ -309,6 +306,16 @@ end
 --      additional logic.
 -- See runSmallMenuAction below for the matching dispatch of all three kinds.
 local SMALL_MENU_ACTION_ADD_NOTE = "sm_add_note"
+-- What the others were called up to version 6.1.1 (false: that version was the last to have them).
+local OLD_SMALL_MENU_IDS = {
+	sm_highlight = ACTION_HIGHLIGHT,
+	sm_word_review = ACTION_VOCABULARY,
+	sm_wikipedia = ACTION_WIKIPEDIA,
+	sm_translate = ACTION_TRANSLATE,
+	sm_search_book = ACTION_SEARCH_BOOK,
+	sm_select_mode = false,
+	sm_extend_last = false,
+}
 -- "label" is the descriptive text shown in the settings menu (where
 -- there's room to be clear); "short_label" is what actually renders on
 -- the small selection-menu button itself, kept deliberately short so it
@@ -380,44 +387,6 @@ local PLUGIN_ICON_CANDIDATES = {
 
 local function trim(text)
 	return (tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
--- Kobo-style selection classification -----------------------------------
---
--- Kobo's own e-reader dictionary shows the definition popup directly when
--- the user selects a single word (or a hyphenated/compound word, still one
--- token), but falls back to a "Highlight / Add Note / Search" context menu
--- the moment the selection spans more than one word. This counts the
--- whitespace-separated tokens in the *raw selected text* (not the resolved
--- dictionary headword) to replicate that exact split: hyphenated compounds
--- like "well-known" stay a single token since they contain no whitespace.
---
--- Punctuation-only artifacts around a genuinely single selected word (a
--- trailing period from "end of sentence.", an opening quote, etc.) must not
--- accidentally count as a second "word", so tokens are stripped of leading/
--- trailing punctuation before being counted, and any token that ends up
--- empty after stripping is discarded rather than counted.
-local function countSelectionWords(text)
-	text = trim(text)
-	if text == "" then
-		return 0
-	end
-
-	local count = 0
-	for token in text:gmatch("%S+") do
-		local stripped = token:gsub("^[%p]+", ""):gsub("[%p]+$", "")
-		if stripped ~= "" then
-			count = count + 1
-		end
-	end
-
-	return count
-end
-
--- true when the given selection should be treated as a Kobo-style "phrase"
--- (2+ words) rather than a single dictionary-lookup word.
-local function isPhraseSelection(text)
-	return countSelectionWords(text) > 1
 end
 
 local function fileExists(path)
@@ -945,7 +914,7 @@ function FloatingDictionary:genContextMenuSettingsMenu()
 		{
 			text = _("Buttons shown in preview"),
 			sub_item_table_func = function()
-				self._ext_actions = nil
+				self:getExternalActions(true)
 				return self:genVisibleActionsMenu()
 			end,
 		},
@@ -962,6 +931,7 @@ function FloatingDictionary:genContextMenuSettingsMenu()
 		{
 			text = _("Small menu buttons"),
 			sub_item_table_func = function()
+				self:getExternalActions(true)
 				return self:genSmallMenuButtonsMenu()
 			end,
 			separator = true,
@@ -969,7 +939,7 @@ function FloatingDictionary:genContextMenuSettingsMenu()
 		{
 			text = _("Other plugins"),
 			sub_item_table_func = function()
-				self._ext_actions = nil
+				self:getExternalActions(true)
 				return self:genOtherPluginsMenu()
 			end,
 			separator = true,
@@ -1480,43 +1450,29 @@ end
 
 -- Buttons registered by other plugins, exposed as dynamic footer actions so
 -- they get the same order / show-hide / custom text / custom icon controls
--- as the built-in buttons. Discovered without a lookup context (no word), so
--- labels come from the spec's own text/text_func. Cached per instance; the
--- settings menus clear the cache when they open so newly installed plugins
--- are picked up.
-function FloatingDictionary:getExternalActions()
-	if self._ext_actions then
-		return self._ext_actions
+-- as the built-in buttons. The plugins are asked without a lookup context (no
+-- word), and once more when a settings menu opens (asks_again). A button that
+-- is only offered for certain words joins the list when it is first seen.
+function FloatingDictionary:getExternalActions(asks_again)
+	if asks_again or not self._ext_actions then
+		self._ext_actions = self._ext_actions or {}
+		self._ext_actions_by_id = self._ext_actions_by_id or {}
+		local entry = { dict = "Lorem ipsum", word = "lorem", definition = "ipsum" }
+		local fields = { ui = self.ui, word = entry.word, results = { entry }, dict_index = 1 }
+		self:addExternalActions(PluginButtons.find(PluginButtons.newWindow(fields, entry, function() end), true))
 	end
+	return self._ext_actions
+end
 
-	local list, by_id = {}, {}
-	local ok, specs = pcall(function()
-		return self:discoverExternalButtons(nil, nil, nil, 1, nil, nil, nil, true)
-	end)
-	if ok and type(specs) == "table" then
-		for _, spec in ipairs(specs) do
-			local key = self:getExternalButtonKey(spec)
-			if key and not by_id["ext:" .. key] then
-				local label = tostring(spec.menu_text or spec.text or key)
-				local action = {
-					id = "ext:" .. key,
-					label = label,
-					short_label = label,
-					kind = "external_button",
-					ext_key = key,
-				}
-				by_id[action.id] = action
-				table.insert(list, action)
-			end
+function FloatingDictionary:addExternalActions(buttons)
+	for _, button in ipairs(buttons) do
+		local id = "ext:" .. button.key
+		if not self._ext_actions_by_id[id] then
+			local action = { id = id, label = button.name, short_label = button.name, kind = "external_button" }
+			self._ext_actions_by_id[id] = action
+			table.insert(self._ext_actions, action)
 		end
 	end
-
-	self._ext_actions_by_id = by_id
-	-- Don't cache an empty result: plugins may still be registering.
-	if #list > 0 then
-		self._ext_actions = list
-	end
-	return list
 end
 
 -- Button Text for the small menu ONLY. Deliberately its own setting, separate
@@ -1692,6 +1648,22 @@ function FloatingDictionary:moveAction(action_id, direction, only_ids)
 end
 
 -- Small selection menu buttons ------------------------------------------------
+-- Gives a choice of buttons that was saved by version 6.1.1 or older the names that they have now.
+function FloatingDictionary:renameSmallMenuButtons()
+	local saved = G_reader_settings:readSetting(SETTING_SMALL_MENU_BUTTONS)
+	local ids, has_old_names = {}, false
+	for _, id in ipairs(type(saved) == "table" and saved or {}) do
+		local name = OLD_SMALL_MENU_IDS[id]
+		has_old_names = has_old_names or name ~= nil
+		if name ~= false then
+			table.insert(ids, name or id)
+		end
+	end
+	if has_old_names then
+		G_reader_settings:saveSetting(SETTING_SMALL_MENU_BUTTONS, #ids > 0 and ids or nil)
+	end
+end
+
 -- Which SMALL_MENU_ACTIONS entries the small "Highlight / Add Note" style
 -- menu shows, and in what order -- capped at SMALL_MENU_MAX_BUTTONS (5).
 -- Falls back to SMALL_MENU_DEFAULT_BUTTONS the first time (nothing saved yet)
@@ -1699,6 +1671,7 @@ end
 -- recognised and any id beyond the cap, so a saved setting can never produce
 -- more buttons than the menu is allowed to show.
 function FloatingDictionary:getSmallMenuButtonIds()
+	self:renameSmallMenuButtons()
 	local saved = G_reader_settings:readSetting(SETTING_SMALL_MENU_BUTTONS)
 	local order = {}
 	local seen = {}
@@ -1711,7 +1684,7 @@ function FloatingDictionary:getSmallMenuButtonIds()
 		end
 	end
 
-	if #order == 0 then
+	if type(saved) ~= "table" then -- an empty list is the reader's choice
 		for _, id in ipairs(SMALL_MENU_DEFAULT_BUTTONS) do
 			if #order >= SMALL_MENU_MAX_BUTTONS then
 				break
@@ -1732,7 +1705,15 @@ function FloatingDictionary:getSmallMenuButtonIds()
 	return order
 end
 
+-- A button of another plugin that is not there at the moment keeps its place:
+-- it is only offered for certain words, or that plugin is switched off.
 function FloatingDictionary:setSmallMenuButtonIds(order)
+	local saved = G_reader_settings:readSetting(SETTING_SMALL_MENU_BUTTONS)
+	for pos, id in ipairs(type(saved) == "table" and saved or {}) do
+		if not self:getActionById(id) then
+			table.insert(order, math.min(pos, #order + 1), id)
+		end
+	end
 	G_reader_settings:saveSetting(SETTING_SMALL_MENU_BUTTONS, order)
 end
 
@@ -2493,13 +2474,6 @@ function FloatingDictionary:isAssistantButtonId(id)
 	return type(id) == "string" and id:sub(1, 10) == "assistant_"
 end
 
-function FloatingDictionary:getExternalButtonKey(spec)
-	if type(spec) ~= "table" then
-		return nil
-	end
-	return spec.id or (spec.text and ("text:" .. tostring(spec.text))) or nil
-end
-
 function FloatingDictionary:isExternalButtonVisible(key)
 	if not key then
 		return true
@@ -2558,7 +2532,7 @@ end
 -- the small menu (and any dictionary cards) immediately, runs the plugin's
 -- own callback unchanged, and makes sure the original word's highlight is
 -- removed once that plugin's window is closed again.
-function FloatingDictionary:runExternalButtonCallback(dict_self, candidate)
+function FloatingDictionary:runExternalButtonCallback(dict_self, button)
 	-- Widgets already on screen: whatever appears after the callback and is
 	-- not in this set belongs to the external plugin.
 	local before = {}
@@ -2571,10 +2545,10 @@ function FloatingDictionary:runExternalButtonCallback(dict_self, candidate)
 	-- Small menu (and the dictionary cards) vanish right away.
 	local has_ended = self:closeAllCards()
 
-	local waits_for_assistant = self:isAssistantButtonId(candidate.id)
+	local waits_for_assistant = self:isAssistantButtonId(button.key)
 		and self:armAssistantHighlightCleanup(dict_self, has_ended)
 
-	local ok, err = pcall(candidate.callback)
+	local ok, err = pcall(button.callback)
 	if not ok then
 		logger.warn("FloatingDictionary: external dict button failed:", err)
 	end
@@ -3173,17 +3147,27 @@ end
 -- UIManager:show always adds an entry, even for a widget that is already
 -- shown, so the old entry has to go first or the menu would be painted twice.
 function FloatingDictionary:keepActionMenuOnTop()
-	local menu = self.action_menu_popup
+	local menu, card = self.action_menu_popup, self.current_popup
 	if not menu then
 		return
 	end
-	local windows = UIManager._window_stack or {}
-	for i = #windows, 1, -1 do
-		if windows[i].widget == menu then
-			table.remove(windows, i)
+	if menu:moveAside(card.area) then -- the new card is higher than the last one
+		UIManager:close(menu)
+		return UIManager:show(menu)
+	end
+	-- Only its place among the windows is wrong. Showing it again would make the screen flash there.
+	local windows = UIManager._window_stack
+	local card_at, menu_at
+	for i, window in ipairs(windows) do
+		if window.widget == card then
+			card_at = i
+		elseif window.widget == menu then
+			menu_at = i
 		end
 	end
-	UIManager:show(menu)
+	if card_at and menu_at and menu_at < card_at then
+		table.insert(windows, card_at, table.remove(windows, menu_at))
+	end
 end
 
 -- Closes the small menu and every card, and forgets the trail. The word stays
@@ -3273,26 +3257,6 @@ function FloatingDictionary:patchDictionary()
 		return
 	end
 
-	-- Intercept the modern dictionary button registration API
-	-- (ReaderDictionary:addToDictButtons), used by newer KOReader-version
-	-- plugins (e.g. X-Ray) instead of firing the legacy "DictButtonsReady"
-	-- event. Buttons registered this way are stored in a module-level
-	-- shared table (not per-instance, since this patch only ever runs
-	-- once per app run) so discoverExternalButtons can harvest them
-	-- alongside the legacy ones. The original method is still called
-	-- through so the native dictionary popup keeps working exactly as
-	-- before.
-	if type(dictionary.addToDictButtons) == "function" and not dictionary._floatingdictionary_addbuttons_patched then
-		local original_addToDictButtons = dictionary.addToDictButtons
-		dictionary.addToDictButtons = function(dict_self, spec)
-			if spec and spec.id then
-				modern_plugin_buttons_shared[spec.id] = spec
-			end
-			return original_addToDictButtons(dict_self, spec)
-		end
-		dictionary._floatingdictionary_addbuttons_patched = true
-	end
-
 	self.original_showDict = dictionary.showDict
 	self.patched_dictionary = dictionary
 
@@ -3300,6 +3264,11 @@ function FloatingDictionary:patchDictionary()
 
 	dictionary.showDict = function(dict_self, word, results, boxes, link, dict_close_callback)
 		plugin.enabled = plugin:isPreviewEnabled()
+
+		-- The example that shows how KOReader's own buttons are arranged ("Test button layout").
+		if results and results[1] and results[1].dict == require("gettext")("Layout preview") then
+			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
+		end
 
 		-- Kobo-style selection interception ------------------------------
 		--
@@ -3322,29 +3291,24 @@ function FloatingDictionary:patchDictionary()
 		-- multi-word phrase has no matching dictionary headword at all
 		-- (results is nil/empty).
 		--
-		-- Deferred by a tick rather than called inline: when the floating
-		-- dictionary is also enabled, this falls through below into
-		-- showPreview(), which synchronously calls closeAllCards() to clear
-		-- out any previous cascade -- and closeAllCards() also closes
-		-- action_menu_popup (see closeAllCards above). Showing this card
-		-- inline here meant it got created and then immediately closed
-		-- again in the very same call stack, before ever reaching the
-		-- screen. Scheduling it a tick later guarantees it runs after that
-		-- synchronous closeAllCards() has already happened.
-		--
 		-- Only for a selection made in the book. KOReader hands its highlight
 		-- module to the lookup in that case, and not for a word that was
 		-- typed or picked in a footnote or a definition: there is nothing to
 		-- highlight or annotate then.
-		local is_book_selection = dict_self.highlight ~= nil and not plugin.pending_cascade_step
-		if is_book_selection and not plugin:isDictionaryWindowOpen() and plugin:isSmallMenuEnabled() then
-			UIManager:scheduleIn(0.05, function()
+		--
+		-- Shown right after the card or KOReader's window, which it has to stand
+		-- beside, and not any later: a tap may have closed the look-up by then.
+		local has_small_menu = dict_self.highlight ~= nil and not plugin.pending_cascade_step
+			and not plugin:isDictionaryWindowOpen() and plugin:isSmallMenuEnabled()
+		local function addSmallMenu(...)
+			if has_small_menu then
 				plugin:showFloatingActionMenuForSelection(dict_self, word, boxes, dict_close_callback, results)
-			end)
+			end
+			return ...
 		end
 
 		if not plugin.enabled or plugin.opening_original_popup then
-			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
+			return addSmallMenu(plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback))
 		end
 
 		-- No dictionary match for what is (now confirmed) a single-word/
@@ -3352,7 +3316,7 @@ function FloatingDictionary:patchDictionary()
 		-- fall back to KOReader's normal handling (which will show its own
 		-- "not found" message or a suggestion list, as appropriate).
 		if not results or not results[1] then
-			return plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback)
+			return addSmallMenu(plugin.original_showDict(dict_self, word, results, boxes, link, dict_close_callback))
 		end
 
 		-- Word review history is now recorded ONLY from the small selection
@@ -3375,7 +3339,7 @@ function FloatingDictionary:patchDictionary()
 			end)
 		end
 
-		return plugin:showPreview(dict_self, word, results, boxes, link, dict_close_callback)
+		return addSmallMenu(plugin:showPreview(dict_self, word, results, boxes, link, dict_close_callback))
 	end
 
 	dictionary._floatingdictionary_patched = true
@@ -3478,16 +3442,19 @@ function FloatingDictionary:patchHoldRelease()
 	end
 
 	highlight.onHoldRelease = function(hl_self, ...)
-		-- Smart Highlight only takes over a selection of two or more words,
-		-- and only while it and the card are turned on (read on every call, so
-		-- a change in the menu applies at once). Everything else is KOReader's.
+		-- Smart Highlight only takes over a selection of two or more words that
+		-- the finger was dragged over, and only while it and the card are turned
+		-- on (read on every call, so a change in the menu applies at once).
+		-- Everything else is KOReader's: a long-press on one place is always a
+		-- look-up, even if the book has "mill—pond" for a word.
 		if plugin:isPreviewEnabled()
 			and plugin:isSmartHighlightEnabled()
 			and not hl_self.clear_id
 			and not hl_self.select_mode
+			and not hl_self.is_word_selection
 			and hl_self.selected_text
 			and hl_self.selected_text.text
-			and isPhraseSelection(hl_self.selected_text.text) then
+			and TextUtil.countWords(hl_self.selected_text.text) > 1 then
 			-- Read before anything clears the hold timer.
 			local long_final_hold = hl_self.long_hold_reached or plugin.hold_timer_started_at
 				and getMonotonicSeconds() - plugin.hold_timer_started_at >= getLongHoldThresholdSeconds()
@@ -3556,9 +3523,20 @@ function FloatingDictionary:createSmartHighlight(hl_self)
 	return true
 end
 
+-- Where KOReader's dictionary window is going to be painted. KOReader has a function for that, which takes x for y when
+-- the window is in the middle of the screen.
+function FloatingDictionary.getDictionaryWindowArea(window)
+	local area = window:getInitialVisibleArea()
+	if window.align == "center" then
+		area.x = window.region.x + math.floor((window.region.w - area.w) / 2)
+		area.y = window.region.y + math.floor((window.region.h - area.h) / 2)
+	end
+	return area
+end
+
 -- Shows the small menu, the "Highlight / Add Note" card for a phrase
--- selection, anchored to the screen edge opposite the dictionary definition
--- card (see Card.hasMoreRoomAbove), so both can be visible together. Both buttons
+-- selection, beside the selected text and the window with the definition,
+-- which is open already, so that both are visible together. Both buttons
 -- call directly into this plugin's own existing highlightSelection/
 -- addNoteForSelection helpers, which in turn call KOReader's native
 -- ReaderHighlight:showHighlightPrompt / ReaderHighlight:addNote -- no
@@ -3586,15 +3564,17 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 
 	local plugin = self
 
-	local frame = self.cascade_history[1]
 	local lookup = {
 		word = word,
 		text = self:getPrintedText(dict_self, word, selected),
 		selected = selected,
+		highlight = dict_self.highlight,
 		results = results,
 		boxes = boxes,
-		frame = frame and frame.results == results and frame or nil, -- of the card, if it is turned on
 	}
+	-- The step of the card, which knows the entry that it shows by now.
+	lookup.frame = #self.popup_stack > 0 and self.cascade_history[1] or lookup
+	local plugin_buttons = self:findPluginButtons(dict_self, lookup.frame)
 
 	-- Buttons shown are entirely user-configurable (up to
 	-- SMALL_MENU_MAX_BUTTONS, in the user's chosen order) -- see
@@ -3623,9 +3603,10 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		if not spec then
 			return
 		end
-		-- With "Show buttons from other plugins" off those buttons cannot be
-		-- run (they are no longer discovered), so don't draw dead buttons.
-		if spec.kind == "external_button" and not self:isShowExternalButtonsEnabled() then
+		-- The other plugin may not offer its button for this word, or the reader
+		-- may have turned off "Show buttons from other plugins".
+		local plugin_button = plugin_buttons[action_id]
+		if spec.kind == "external_button" and not plugin_button then
 			return
 		end
 		seen_ids[action_id] = true
@@ -3633,11 +3614,12 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		-- is set (see genSmallMenuButtonsMenu > Other plugins); only the
 		-- visible text changes, never the id or the action it runs.
 		local button_text = spec.short_label or spec.label
-		if spec.kind == "external_button" then
-			button_text = self:getSmallMenuCustomLabel(action_id) or button_text
+		if plugin_button then
+			button_text = self:getSmallMenuCustomLabel(action_id) or plugin_button.label
 		end
 		table.insert(actions, {
 			text = button_text,
+			disabled = plugin_button and plugin_button.is_disabled,
 			callback = function()
 				plugin:runSmallMenuAction(action_id, dict_self, lookup)
 			end,
@@ -3652,11 +3634,12 @@ function FloatingDictionary:showFloatingActionMenuForSelection(dict_self, word, 
 		return false
 	end
 
+	local window = dict_self.dict_window -- KOReader's
 	local popup = Card.SmallMenu:new({
 		plugin = plugin,
-		anchor_top = not Card.hasMoreRoomAbove(boxes),
 		boxes = boxes,
-		popup_position_mode = plugin:getPopupPositionMode(),
+		neighbour = self.current_popup and self.current_popup.area
+			or window and UIManager:isWidgetShown(window) and self.getDictionaryWindowArea(window) or nil,
 		actions = actions,
 		-- Same visual configuration the dictionary card itself reads --
 		-- border thickness/color, font family, font size -- so both stay
@@ -3697,7 +3680,7 @@ end
 -- (the small menu just closed and the underlying dictionary popup was left
 -- in a stale, half-active state -- the "stuck small menu" symptom).
 function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
-	local word, results = lookup.word, lookup.results
+	local word = lookup.word
 	-- Wikipedia / Translate need a working connection, same as runAction
 	-- above: don't close the small action menu until NetworkMgr:runWhenOnline
 	-- confirms we're actually online, so declining the "connect to wifi?"
@@ -3723,30 +3706,17 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
 	end
 
 	-- External buttons registered by other dictionary plugins (ids of the
-	-- form "ext:<key>"). Reuses the exact same discoverExternalButtons
-	-- source "Other plugins" already uses -- no second detection path.
+	-- form "ext:<key>"). The card stays open and ends the look-up itself, so
+	-- the word stays selected for the other plugin until then.
 	if type(action_id) == "string" and action_id:sub(1, 4) == "ext:" then
-		local action = self:getActionById(action_id)
-		if not action or not action.ext_key then
-			self:closeActionMenu()
-			return true
-		end
-		local ext_specs = self:discoverExternalButtons(
-			dict_self, word, results and results[1], 1, results, lookup.boxes, nil)
-		local matched = false
-		for _, candidate in ipairs(ext_specs) do
-			if self:getExternalButtonKey(candidate) == action.ext_key then
-				self:closeActionMenu()
-				local ok, err = pcall(candidate.callback)
-				if not ok then
-					logger.warn("FloatingDictionary: external small-menu button failed:", err)
-				end
-				matched = true
-				break
+		self:closeActionMenu()
+		-- Asked again, as the card may show another entry by now.
+		local button = self:findPluginButtons(dict_self, lookup.frame)[action_id]
+		if button and not button.is_disabled then
+			local ok, err = pcall(button.callback)
+			if not ok then
+				logger.warn("FloatingDictionary: external small-menu button failed:", err)
 			end
-		end
-		if not matched then
-			self:closeActionMenu()
 		end
 		return true
 	end
@@ -4284,185 +4254,47 @@ function FloatingDictionary:translateText(search_text)
 	return true
 end
 
--- Best-effort discovery of buttons that other installed plugins would add to
--- the *original* dictionary popup via KOReader's "DictButtonsReady" event
--- (the same core event plugins/vocabbuilder.koplugin and xray.koplugin use;
--- see frontend/ui/widget/dictquicklookup.lua, where the real DictQuickLookup
--- fires: self.ui:handleEvent(Event:new("DictButtonsReady", self, buttons))
--- with `self` being the fully-built popup widget itself).
---
--- Since we never construct the real popup, we fire this event ourselves with
--- a stand-in object that mirrors the *real* field set DictQuickLookup has at
--- that point in its lifecycle:
---   - word          : original lookup word (set by ReaderDictionary:showDict)
---   - lookupword    : headword of the *currently shown* result
---                      (real code: self.lookupword = self.results[index].word)
---   - dictionary    : name of the currently shown dictionary
---                      (real code: self.dictionary = self.results[index].dict)
---   - lang          : language of the currently shown result
---   - dict_index    : index of the currently shown result
---   - ui/highlight/dialog/results/word_boxes/selected_link/is_wiki
---                    : same fields ReaderDictionary:showDict passes into
---                      DictQuickLookup:new{...}
--- Any handler reaching for a field we still don't provide fails silently
--- (caught below) instead of crashing the reader.
--- include_hidden = true is used by the settings menu: returns every button
--- regardless of the show/hide choices (and ignores show_func), so each can be
--- toggled individually.
-function FloatingDictionary:discoverExternalButtons(dict_self, word, result, result_index, results, boxes, link, include_hidden)
-	if not include_hidden and not self:isShowExternalButtonsEnabled() then
+-- What other plugins offer for the entry on the screen: a list of buttons (see
+-- pluginbuttons.lua), which has them by the id of their action as well.
+-- frame: a step of cascade_history, or the like while the card is turned off.
+function FloatingDictionary:findPluginButtons(dict_self, frame)
+	if not self:isShowExternalButtonsEnabled() then
 		return {}
 	end
 
-	if not (self.ui and self.ui.handleEvent) then
-		return {}
-	end
-
-	result = result or {}
-
-	-- Harmless stand-in for the real ButtonTable widget. Covers third-party
-	-- callbacks that poke at self.button_table (e.g. to refresh a button's
-	-- label) without crashing them.
-	local dummy_button = {
-		setText = function() end,
-		refresh = function() end,
-		enable = function() end,
-		disable = function() end,
-	}
-	local fake_button_table = {
-		button_by_id = {},
-		getButtonById = function() return dummy_button end,
-	}
-
-	local fake_popup = {
+	local native = UIManager:isWidgetShown(dict_self.dict_window) and dict_self.dict_window -- KOReader's
+	local index = frame.dict_index or native and native.dict_index or 1
+	local session = self.cascade_history
+	local window = PluginButtons.newWindow({
 		ui = self.ui,
-		dialog = dict_self and dict_self.dialog,
-		highlight = dict_self and dict_self.highlight,
-
-		word = word,
-		lookupword = result.word or word,
-		results = results,
-		word_boxes = boxes,
-		selected_link = link,
-		is_wiki = false,
-
-		dict_index = result_index or 1,
-		dictionary = result.dict,
-		lang = result.lang,
-
-		button_table = fake_button_table,
-
-		-- Dummy close methods, mirroring the no-op button_table stand-in
-		-- above: some plugin callbacks (via either registration path) poke
-		-- at the popup's own close/onClose/closeWidget after acting, and
-		-- fake_popup never gets shown or torn down for real.
-		close = function() end,
-		onClose = function() end,
-		closeWidget = function() end,
-	}
-
-	local discovered = {}
-	local seen_ids = {}
-
-	-- 1. Harvest buttons registered via the modern addToDictButtons API
-	-- (e.g. X-Ray on newer KOReader versions). Iterated in a stable
-	-- (sorted) order since pairs() over a plain table has no guaranteed
-	-- order, so button placement doesn't shuffle between lookups.
-	--
-	-- KOReader instantiates plugins in alphabetical path order, so plugins
-	-- sorted before this one (e.g. assistant.koplugin) call
-	-- addToDictButtons *before* our wrapper is installed and are never seen
-	-- by it. ReaderDictionary keeps every registered spec in _dict_buttons
-	-- (this is what the native popup reads), so read that table directly
-	-- and use the wrapper's table only as a fallback.
-	local modern_specs = {}
-	for id, spec in pairs(modern_plugin_buttons_shared) do
-		modern_specs[id] = spec
-	end
-	local native_specs = self.ui and self.ui.dictionary and self.ui.dictionary._dict_buttons
-	if type(native_specs) == "table" then
-		for id, spec in pairs(native_specs) do
-			if type(spec) == "table" then
-				modern_specs[id] = spec
+		dialog = dict_self.dialog,
+		highlight = frame.highlight,
+		word = frame.word,
+		results = frame.results,
+		dict_index = index,
+		word_boxes = frame.boxes,
+		selected_link = frame.link,
+	}, frame.results and frame.results[index] or {}, function(no_clear)
+		if #self.popup_stack == 0 then
+			if native and UIManager:isWidgetShown(native) then
+				native:onClose(no_clear) -- the card is turned off
+			end
+		elseif self.cascade_history == session then
+			if no_clear and self.ui.highlight then
+				self.ui.highlight.hold_pos = nil -- see runExternalButtonCallback
+				self:closeAllCards()()
+			else
+				self:popCard()
 			end
 		end
-	end
-
-	local modern_ids = {}
-	for id in pairs(modern_specs) do
-		table.insert(modern_ids, id)
-	end
-	table.sort(modern_ids)
-
-	for _, id in ipairs(modern_ids) do
-		local spec = modern_specs[id]
-
-		local should_show = true
-		if not include_hidden and type(spec.show_func) == "function" then
-			local ok_show, res = pcall(spec.show_func, fake_popup)
-			should_show = ok_show and res
-		end
-
-		if should_show
-			and spec.id ~= ACTION_VOCABULARY
-			and type(spec.callback) == "function" then
-			local btn_text = spec.text or "?"
-			if type(spec.text_func) == "function" then
-				local ok_text, res = pcall(spec.text_func, fake_popup)
-				if ok_text and res then
-					btn_text = res
-				end
-			end
-
-			table.insert(discovered, {
-				id = spec.id,
-				menu_text = spec.menu_text,
-				text = btn_text,
-				icon = spec.icon,
-				callback = function()
-					return spec.callback(fake_popup)
-				end,
-			})
-			if spec.id then
-				seen_ids[spec.id] = true
-			end
-		end
-	end
-
-	-- 2. Harvest legacy buttons via the "DictButtonsReady" event (e.g.
-	-- WordReference, older-style plugins).
-	local button_rows = {}
-
-	local ok, err = pcall(function()
-		self.ui:handleEvent(Event:new("DictButtonsReady", fake_popup, button_rows))
 	end)
-
-	if not ok then
-		logger.warn("FloatingDictionary: DictButtonsReady discovery failed:", err)
-		return discovered
+	local buttons = PluginButtons.find(window)
+	self:getExternalActions()
+	self:addExternalActions(buttons)
+	for i = 1, #buttons do
+		buttons["ext:" .. buttons[i].key] = buttons[i]
 	end
-
-	for _, row in ipairs(button_rows) do
-		if type(row) == "table" then
-			for _, spec in ipairs(row) do
-				-- Skip the vocabulary button: we already surface it as a
-				-- first-class, icon-capable action above. Also skip any id
-				-- already harvested via addToDictButtons above, in case a
-				-- plugin registers through both APIs at once.
-				if type(spec) == "table"
-					and spec.id ~= ACTION_VOCABULARY
-					and type(spec.callback) == "function"
-					and not (spec.id and seen_ids[spec.id]) then
-					table.insert(discovered, spec)
-					if spec.id then
-						seen_ids[spec.id] = true
-					end
-				end
-			end
-		end
-	end
-
-	return discovered
+	return buttons
 end
 
 -- `lookup` is the card's step in cascade_history, `result` the entry it shows.
@@ -5019,24 +4851,10 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 		-- configured. Hidden buttons never appear, and each button appears
 		-- once: none of them is repeated in the footer below.
 		--
-		-- Resolves an external-plugin action (kind "external_button") to a
-		-- function that runs it, or nil when the plugin's button isn't
-		-- available for this lookup. Shared by the Kindle tab row and the
-		-- regular footer so an external button is wired up exactly the same
-		-- way in both places.
-		local external_specs
-		local function getExternalCallback(action)
-			external_specs = external_specs
-				or self:discoverExternalButtons(dict_self, word, result, current_index, results, boxes, link)
-			for _, candidate in ipairs(external_specs) do
-				if self:getExternalButtonKey(candidate) == action.ext_key then
-					return function()
-						return self:runExternalButtonCallback(dict_self, candidate)
-					end
-				end
-			end
-			return nil
-		end
+		-- What the other plugins offer for this entry. Asked before the visible
+		-- actions are, which a button seen for the first time has to join.
+		top.dict_index = preview_entry.source_index
+		local plugin_buttons = self:findPluginButtons(dict_self, top)
 
 		-- After a typed lookup there is nothing to highlight in the book.
 		local nothing_selected = not (self.selection_snapshot and self.selection_snapshot.selected_text)
@@ -5071,17 +4889,17 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 						end,
 					})
 				elseif action.kind == "external_button" then
-					local ext_callback = getExternalCallback(action)
-					if ext_callback then
+					local button = plugin_buttons[action.id]
+					if button and not button.is_disabled then
 						table.insert(kindle_tabs, {
-							label = tab_label,
+							label = self:getActionCustomLabel(action.id) or button.label,
 							callback = function()
 								-- Same as a footer button tap: close this card,
 								-- then run the plugin's own callback.
 								if popup then
 									UIManager:close(popup)
 								end
-								return ext_callback()
+								return self:runExternalButtonCallback(dict_self, button)
 							end,
 						})
 					end
@@ -5121,11 +4939,15 @@ function FloatingDictionary:renderCascadeFrame(open_forward)
 					end,
 				})
 			elseif action.kind == "external_button" then
-				local ext_callback = getExternalCallback(action)
-				if ext_callback then
+				local button = plugin_buttons[action.id]
+				if button then
+					local spec = self:getActionIconSpec(action.id)
+					spec.disabled = button.is_disabled
 					table.insert(action_specs, {
-						spec = self:getActionIconSpec(action.id),
-						callback = ext_callback,
+						spec = spec,
+						callback = function()
+							return self:runExternalButtonCallback(dict_self, button)
+						end,
 					})
 				end
 			else
