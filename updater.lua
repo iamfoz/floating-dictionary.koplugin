@@ -212,6 +212,7 @@ local function toPlainText(markdown)
 	text = text:gsub("\n[ \t]*#+[ \t]+", "\n")
 	text = text:gsub("\n([ \t]*)[*+-][ \t]+", "\n%1• ")
 	text = text:gsub("%*%*([^*\n]+)%*%*", "%1"):gsub("`([^`\n]+)`", "%1")
+	text = text:gsub("%*([^%s*][^*\n]-[^%s*])%*", "%1"):gsub("%*([^%s*])%*", "%1")
 	text = text:gsub("\n[ \t]*\n%s*\n", "\n\n")
 	return text:match("^%s*(.-)%s*$")
 end

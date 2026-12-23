@@ -27,12 +27,12 @@ return function(t)
     if t.variant == "offer" then
         expect(check(), "up to date (" .. version .. ")", "nothing newer")
         release.version = "9.9.9"
-        release.notes = "<!-- hidden -->\r\n## What's new\r\n* one **bold** [link](https://example.org/)\r\n- `two` (#14)\r\n\r\n\r\n"
+        release.notes = "<!-- hidden -->\r\n## What's new\r\n* one **bold** [link](https://example.org/)\r\n* *Polish* and *a b*\r\n- `two` (#14)\r\n\r\n\r\n"
             .. "Written in C#, 2 * 3 * 4 = 24\n" .. ("更新しました。\n"):rep(80)
         local text = check()
         t:shot("offer")
         expect(text, "9.9.9 is available (you have " .. version .. ")", "a version published in the meantime is found")
-        expect(text, "What's new\n• one bold link\n• two (#14)\n\nWritten in C#, 2 * 3 * 4 = 24", "the notes are readable")
+        expect(text, "What's new\n• one bold link\n• Polish and a b\n• two (#14)\n\nWritten in C#, 2 * 3 * 4 = 24", "the notes are readable")
         t:check(not text:find("hidden"), "GitHub's comments are left out")
         for _, label in ipairs{ "Cancel", "Update now" } do
             local entry = t:find_text("^" .. label .. "$")

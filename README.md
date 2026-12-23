@@ -4,7 +4,7 @@
 
 Long-press a word and the card appears, with the definition, the name of the dictionary, and buttons such as **Highlight**, **Wikipedia**, **Translate** and **Save for review**. The words you save come back later as a short question, in a list, and as flashcards.
 
-**Current version: 6.5.0**
+**Current version: 6.5.1**
 
 ---
 
@@ -216,11 +216,11 @@ Where you tick and order things, tap the box to tick, or the name and then the a
 
 ### Your Own Icons
 
-Put `.svg` files into the folder `floatingdictionary-images` inside the plugin's folder, and they appear under **Button texts and icons**.
+Put `.svg` files into `icons/floatingdictionary` in KOReader's folder, the one that also has `plugins` in it, and they appear under **Button texts and icons**. If there is no such folder yet, make it.
 
-An icon can also be named after its button and put into a folder `icons` beside it, and is used without being chosen: `highlight`, `search_book`, `wikipedia`, `vocabulary` or `translate`, with `.svg` or `.png` at the end.
+An icon that is named after its button is used without being chosen: `highlight`, `search_book`, `wikipedia`, `vocabulary` or `translate`, with `.svg` or `.png` at the end. One with the name of an icon of ours takes its place.
 
-Updates from within KOReader keep both folders, and also icons of ours that you have replaced by your own.
+No update touches this folder. Up to version 6.5.0, your icons had to be in the folders `floatingdictionary-images` and `icons` inside the plugin's folder. If there are any, they move when KOReader starts.
 
 ---
 
@@ -242,9 +242,9 @@ This needs KOReader v2025.10 or newer.
 
 ### Manual Update
 
-1. If you have added icons of your own, copy them from the folders `floatingdictionary-images` and `icons`.
+1. If you come from version 6.5.0 or older and have added icons of your own, copy them from the folders `floatingdictionary-images` and `icons` inside the plugin's folder to [their new place](#your-own-icons). Do this before you update with ZenPM, too, which replaces the whole folder.
 2. Replace the folder `floatingdictionary.koplugin` by the one from the new release.
-3. Put your icons back, and restart KOReader.
+3. Restart KOReader.
 
 ---
 
@@ -268,9 +268,9 @@ This needs KOReader v2025.10 or newer.
 
 1. Set the version in `_meta.lua` and at the top of this file. In `CHANGELOG.md`, put what is under **Unreleased** under the new version and the date, and add its link at the end of the file. Commit.
 2. Run `tools/build_release.sh`. It packs the last commit into `floatingdictionary.koplugin.zip`.
-3. Make a release on GitHub whose tag is the version, such as `v6.5.0`, and attach the zip file. Copy the new part of `CHANGELOG.md` into its description: readers see it before they install the update.
+3. Make a release on GitHub whose tag is the version, such as `v6.5.0`, and attach the zip file. Keep its name, by which ZenPM and installed copies know it. Copy the new part of `CHANGELOG.md` into its description: readers see it before they install the update.
 
-An update leaves every icon alone that is already there. If you redraw one in `floatingdictionary-images`, give the file a new name.
+If you draw a new icon for `floatingdictionary-images`, or an old one anew, give the file a new name and add it to the list in `floatingdictionary_icons.lua`. What is not in the list counts as the reader's own, so keep the entries of old icons as well.
 
 ---
 

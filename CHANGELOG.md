@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [6.5.1] - 2026-12-23
+
+### Changed
+
+- **Your own icons** for the buttons now belong in `icons/floatingdictionary` in KOReader's folder, where no update touches them. Those in the plugin's folder move there when KOReader starts. Among them, any that is named after a button, such as `highlight.svg`, is now used without being chosen.
+
+### Fixed
+
+- **ZenPM**, and any other installer that replaces the whole folder of a plugin, deleted your own icons with every update. This version protects them from its first start on, so copy them yourself before you install it that way over an older one.
+- **Check for updates** showed the asterisks around words in italics.
+
 ## [6.5.0] - 2026-12-23
 
 ### Added
@@ -153,6 +164,7 @@ The oldest release on GitHub. Its package calls itself 6.0.1.
 There are no notes about older versions.
 
 [Unreleased]: https://github.com/iamfoz/floating-dictionary.koplugin/commits/main
+[6.5.1]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.1
 [6.5.0]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.0
 [6.2.5]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.2.5
 [6.2.4]: https://github.com/DisastrousPatience83/Floating-Dictionary.koplugin/releases/tag/v6.2.4

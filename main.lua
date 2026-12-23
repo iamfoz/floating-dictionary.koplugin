@@ -16,16 +16,15 @@ local T = require("ffi/util").template
 local time = require("ui/time")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
-local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local Notification = require("ui/widget/notification")
 local userpatch = require("userpatch")
 -- The plugin's own modules. KOReader keeps the modules of all plugins in one
 -- list, by name, and others have an "updater" or an "l10n" too: ours are loaded
 -- without looking at theirs, and theirs are put back afterwards.
-local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, Arrange, HighlightStyles, Updater, About, WordStore, WordReview, engine_mod
+local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, Arrange, HighlightStyles, Icons, Updater, About, WordStore, WordReview, engine_mod
 do
-	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "arrange", "highlightstyles", "dictzip", "stardict", "engine", "updater", "floatingdictionary_about", "wordstore", "wordscreens", "wordreview" }
+	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "arrange", "highlightstyles", "dictzip", "stardict", "engine", "updater", "floatingdictionary_about", "floatingdictionary_icons", "wordstore", "wordscreens", "wordreview" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil
@@ -44,6 +43,8 @@ do
 	Arrange = require("arrange")
 	-- The extra highlight styles, their settings and their menu.
 	HighlightStyles = require("highlightstyles")
+	-- The icons for the buttons, ours and the reader's.
+	Icons = require("floatingdictionary_icons")
 	-- Checks GitHub Releases for a newer version and installs it.
 	Updater = require("updater")
 	-- The page about the plugin and the reader who created it.
@@ -135,7 +136,6 @@ local SETTING_VISIBLE_ACTIONS = "floatingdictionary_visible_actions"
 local SETTING_ACTIONS_ORDER = "floatingdictionary_actions_order"
 local SETTING_ACTION_CUSTOM_LABELS = "floatingdictionary_action_custom_labels"
 local SETTING_ACTION_CUSTOM_ICONS = "floatingdictionary_action_custom_icons"
-local CUSTOM_ICONS_DIR_NAME = "floatingdictionary-images"
 local SETTING_SHOW_EXTERNAL_BUTTONS = "floatingdictionary_show_external_buttons"
 -- The ids of the buttons of the small menu, in their order.
 local SETTING_SMALL_MENU_BUTTONS = "floatingdictionary_smallmenu_buttons"
@@ -258,20 +258,6 @@ local function trim(text)
 	return (tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
-local function fileExists(path)
-	if not path or path == "" then
-		return false
-	end
-
-	local file = io.open(path, "rb")
-	if file then
-		file:close()
-		return true
-	end
-
-	return false
-end
-
 local function copyTable(value, seen)
 	if type(value) ~= "table" then
 		return value
@@ -325,6 +311,7 @@ end
 -- Plugin lifecycle -----------------------------------------------------------
 
 function FloatingDictionary:init()
+	Icons.moveOwn(self.path)
 	self.enabled = self:isPreviewEnabled()
 	self.current_popup = nil -- the card on the screen
 	self.original_showDict = nil
@@ -1539,49 +1526,6 @@ function FloatingDictionary:setActionCustomLabel(action_id, new_label)
 	G_reader_settings:saveSetting(SETTING_ACTION_CUSTOM_LABELS, saved)
 end
 
--- The reader's own icon for a button, from the folder with the icons of the plugin,
--- to which files can be added. It hides the reader's own text, which shows again once
--- "None (use text)" is chosen.
-function FloatingDictionary:getCustomIconsDir()
-	if not self.path or self.path == "" then
-		return nil
-	end
-	return self.path .. "/" .. CUSTOM_ICONS_DIR_NAME
-end
-
--- Scans floatingdictionary-images/ for .svg files and returns their plain
--- filenames (no path, no extension needed by the user), sorted
--- alphabetically, so the picker menu below never requires typing a
--- filename or path by hand. Missing/unreadable directory simply yields an
--- empty list rather than erroring.
-function FloatingDictionary:getAvailableCustomIcons()
-	local dir = self:getCustomIconsDir()
-	local names = {}
-	if not dir then
-		return names
-	end
-
-	local ok, iter, dir_obj = pcall(lfs.dir, dir)
-	if not ok then
-		return names
-	end
-
-	for entry in iter, dir_obj do
-		if entry ~= "." and entry ~= ".." then
-			local fullpath = dir .. "/" .. entry
-			local attr = lfs.attributes(fullpath)
-			if attr and attr.mode == "file" and entry:lower():match("%.svg$") then
-				table.insert(names, entry)
-			end
-		end
-	end
-
-	table.sort(names, function(a, b)
-		return a:lower() < b:lower()
-	end)
-	return names
-end
-
 function FloatingDictionary:getActionCustomIconsSetting()
 	local saved = G_reader_settings:readSetting(SETTING_ACTION_CUSTOM_ICONS)
 	if type(saved) ~= "table" then
@@ -1590,25 +1534,12 @@ function FloatingDictionary:getActionCustomIconsSetting()
 	return saved
 end
 
--- The path of the icon chosen for an action, or nil if there is none or its file is
--- gone. The choice is kept, so it holds again when the file is back.
+-- The path of the icon that the reader has chosen for a button, or nil if there is none or its file is gone. The choice is
+-- kept, so it holds again when the file is back. An icon hides the reader's own text, which shows again once "None (use
+-- text)" is chosen.
 function FloatingDictionary:getActionCustomIcon(action_id)
-	local saved = self:getActionCustomIconsSetting()
-	local filename = saved[action_id]
-	if type(filename) ~= "string" or filename == "" then
-		return nil
-	end
-
-	local dir = self:getCustomIconsDir()
-	if not dir then
-		return nil
-	end
-
-	local fullpath = dir .. "/" .. filename
-	if not fileExists(fullpath) then
-		return nil
-	end
-	return fullpath
+	local file = self:getActionCustomIconsSetting()[action_id]
+	return type(file) == "string" and file ~= "" and Icons.find(self.path, file) or nil
 end
 
 -- Saves (or clears, when filename is empty/nil) the chosen icon filename
@@ -1965,23 +1896,11 @@ function FloatingDictionary:getVisibleActions()
 	return visible
 end
 
--- An icon that is named after its button, such as "highlight.svg", in a folder "icons" of the plugin. Nobody has to choose it.
-function FloatingDictionary:getNamedIcon(action_id)
-	for __, name in ipairs({ action_id, "floatingdictionary." .. action_id }) do
-		for __, extension in ipairs({ ".svg", ".png" }) do
-			local file = self.path .. "/icons/" .. name .. extension
-			if fileExists(file) then
-				return file
-			end
-		end
-	end
-end
-
 -- What stands on the button for an action: the icon or the text that the reader chose for it, or else its name. If the
 -- row is too narrow for the names, an icon can take their place, or a shorter name in the tab row of the Kindle style.
 -- step, entry: what the card shows, see "The look-up session". is_saved: only used in here.
 function FloatingDictionary:newButton(action, is_tab, step, entry, is_saved)
-	local icon = self:getActionCustomIcon(action.id) or self:getNamedIcon(action.id)
+	local icon = self:getActionCustomIcon(action.id) or Icons.findForButton(self.path, action.id)
 	local text = self:getActionCustomLabel(action.id)
 	if action.id == ACTION_VOCABULARY and is_saved == nil then
 		is_saved = self:getSave(self:getWordToSave(step, entry)) ~= nil
@@ -2000,12 +1919,10 @@ function FloatingDictionary:newButton(action, is_tab, step, entry, is_saved)
 	elseif is_tab then
 		return { id = action.id, label = action.label, short_label = action.short_label }
 	end
-	local bundled_icon = ACTION_ICONS[action.id] and self:getCustomIconsDir()
-	bundled_icon = bundled_icon and bundled_icon .. "/" .. ACTION_ICONS[action.id]
 	return {
 		id = action.id,
 		label = action.short_label or action.label,
-		icon_file = bundled_icon and fileExists(bundled_icon) and bundled_icon or nil,
+		icon_file = ACTION_ICONS[action.id] and Icons.find(self.path, ACTION_ICONS[action.id]),
 	}
 end
 
@@ -2133,7 +2050,7 @@ function FloatingDictionary:genButtonLookMenu(action)
 	return items
 end
 
--- The icons in the folder floatingdictionary-images, to which the reader can add files. It is read every time.
+-- The icons to choose from. Their folders are read every time.
 function FloatingDictionary:genButtonIconMenu(action)
 	local items = {
 		{
@@ -2148,7 +2065,7 @@ function FloatingDictionary:genButtonIconMenu(action)
 		},
 		max_per_page = 8,
 	}
-	for _i, file in ipairs(self:getAvailableCustomIcons()) do
+	for _i, file in ipairs(Icons.getNames(self.path)) do
 		table.insert(items, {
 			text = getIconName(file),
 			radio = true,
@@ -2163,7 +2080,7 @@ function FloatingDictionary:genButtonIconMenu(action)
 	end
 	if #items == 1 then
 		table.insert(items, {
-			text = T(_("No .svg files found in %1"), CUSTOM_ICONS_DIR_NAME),
+			text = T(_("No .svg files found in %1"), Icons.OWN_FOLDER),
 			enabled = false,
 		})
 	end
