@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "repo": {
+    "id": "floating-dictionary",
+    "name": "Floating Dictionary",
+    "url": "https://raw.githubusercontent.com/iamfoz/floating-dictionary.koplugin/zenpm"
+  },
+  "packages": [
+    {
+      "id": "floating-dictionary-iamfoz",
+      "name": "Floating Dictionary",
+      "version": "6.5.1",
+      "description": "A dictionary card beside the word you press in KOReader, with saved words, flashcards and highlight styles. The maintained continuation of DisastrousPatience83's Floating Dictionary.",
+      "author": "iamfoz",
+      "category": "reference",
+      "platforms": [
+        "koreader"
+      ],
+      "dependencies": [],
+      "conflicts": [
+        "floatdict"
+      ],
+      "size": "199795",
+      "source": "https://github.com/iamfoz/floating-dictionary.koplugin",
+      "source_type": "release",
+      "source_asset": "floatingdictionary.koplugin.zip",
+      "plugin_module": "floatingdictionary",
+      "published_at": "2026-12-23T18:25:05Z",
+      "readme_url": "https://raw.githubusercontent.com/iamfoz/floating-dictionary.koplugin/v6.5.1/README.md",
+      "release_notes_url": "https://raw.githubusercontent.com/iamfoz/floating-dictionary.koplugin/v6.5.1/CHANGELOG.md",
+      "versions_url": "versions.json"
+    }
+  ]
+}

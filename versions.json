@@ -1,0 +1,40 @@
+{
+  "releases": [
+    {
+      "tag_name": "v6.5.1",
+      "name": "Floating Dictionary 6.5.1",
+      "assets": [
+        {
+          "name": "floatingdictionary.koplugin.zip",
+          "url": "https://github.com/iamfoz/floating-dictionary.koplugin/releases/download/v6.5.1/floatingdictionary.koplugin.zip",
+          "size": 199795,
+          "digest": "sha256:79a7d3bf45706851b40bd5339557699c784c3a7a76c47fdb6a7edc979b43bbc5"
+        }
+      ]
+    },
+    {
+      "tag_name": "v6.5.0",
+      "name": "Floating Dictionary 6.5.0",
+      "assets": [
+        {
+          "name": "floatingdictionary.koplugin.zip",
+          "url": "https://github.com/iamfoz/floating-dictionary.koplugin/releases/download/v6.5.0/floatingdictionary.koplugin.zip",
+          "size": 197936,
+          "digest": "sha256:ee03853f06fe83a9f27664f7f8321cf17a71f09accfe63617cd06b9ae06cc3b6"
+        }
+      ]
+    },
+    {
+      "tag_name": "v6.2.5",
+      "name": "Floating Dictionary 6.2.5",
+      "assets": [
+        {
+          "name": "floatingdictionary.koplugin.zip",
+          "url": "https://github.com/iamfoz/floating-dictionary.koplugin/releases/download/v6.2.5/floatingdictionary.koplugin.zip",
+          "size": 218067,
+          "digest": "sha256:b2d34aae0e74a75495c3f624ba0c40ed926d8b7ac7707bd2cf004977a43adb75"
+        }
+      ]
+    }
+  ]
+}
