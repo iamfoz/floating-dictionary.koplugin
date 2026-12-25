@@ -303,73 +303,54 @@ local function findIfoFileForDictionary(data_dirs, wanted_bookname)
 	return nil
 end
 
--- Reads a random headword straight out of an *uncompressed* StarDict .idx
--- file (format: repeated [word]\0[offset:4 bytes][size:4 bytes], per the
--- StarDict file format spec). Only handles this one, common, uncompressed
--- layout deliberately -- compressed .idx.gz indexes or 64-bit-offset
--- variants are simply skipped (return nil) rather than guessed at, since
--- getting the binary layout wrong would silently produce garbage "words".
--- This only ever needs to return *a* plausible word to look up through the
--- normal, already-robust startSdcv path below, so skipping unsupported
--- variants in favor of trying the next dictionary is perfectly safe.
-local function randomWordFromIdx(ifo_path)
-	local idx_path = ifo_path:gsub("%.ifo$", ".idx")
-	if lfs.attributes(idx_path, "mode") ~= "file" then
-		return nil -- likely a compressed .idx.gz variant; not handled here
-	end
+-- An index file of a dictionary can have more than 20 MB. This much of it is enough to find a word in.
+local INDEX_PART = 32 * 1024
 
-	local f = io.open(idx_path, "rb")
-	if not f then
-		return nil
-	end
-	local data = f:read("*all")
-	f:close()
-	if not data or #data == 0 then
-		return nil
-	end
-
-	-- Collect the byte offset of the start of every entry's word string, by
-	-- scanning for word\0 followed by 8 more bytes (offset+size) and
-	-- advancing past each entry as we go. Bails out (returns nil) on any
-	-- unexpected structure rather than risking a runaway loop or reading
-	-- past the end of the buffer.
-	local positions = {}
-	local pos = 1
-	local len = #data
-	local guard = 0
-	while pos <= len do
-		guard = guard + 1
-		if guard > 2000000 then
-			break -- sanity cap; should never trigger on a real dictionary
-		end
+-- Splits a part of a StarDict index (word, NUL, 4 bytes for the place of the entry, 4 for its size, and so on) from the byte
+-- at `pos` on. Returns the words, or nil if there is something else than words.
+local function splitIndex(data, pos)
+	local words = {}
+	while true do
 		local nul_pos = data:find("\0", pos, true)
-		if not nul_pos then
-			break
-		end
-		local word_len = nul_pos - pos
-		if word_len <= 0 or word_len > 512 then
-			-- Not a plausible headword length for this format; treat the
-			-- whole file as unsupported/unrecognized rather than guessing.
+		local word = data:sub(pos, nul_pos and nul_pos - 1)
+		if #word > 512 or word:find("%c") or nul_pos == pos then
 			return nil
+		elseif not nul_pos then
+			return words
 		end
-		table.insert(positions, pos)
-		pos = nul_pos + 1 + 8 -- skip the NUL + 4-byte offset + 4-byte size
+		words[#words + 1] = word
+		pos = nul_pos + 9
+	end
+end
+
+-- A random headword from the *uncompressed* index of a dictionary, or nil: a compressed one (.idx.gz), or one with places of
+-- 8 bytes, is left out in favour of the next dictionary.
+local function randomWordFromIdx(ifo_path)
+	local file = io.open(ifo_path:gsub("%.ifo$", ".idx"), "rb")
+	if not file then
+		return nil
+	end
+	local size = file:seek("end") or 0
+	local is_whole = size <= INDEX_PART
+	file:seek("set", is_whole and 0 or math.random(0, size - INDEX_PART))
+	local data = file:read(INDEX_PART)
+	file:close()
+	if not data then
+		return nil
+	elseif is_whole then
+		local words = splitIndex(data, 1)
+		return words and words[1] and words[math.random(#words)]
 	end
 
-	if #positions == 0 then
-		return nil
+	-- The part begins anywhere, perhaps in the numbers after a word, some of which look like letters. Read from a wrong
+	-- place, the first words are wrong, too, until one ends where it should. From there on, all of them are right.
+	for pos = 1, 600 do
+		local words = splitIndex(data, pos)
+		if words and #words >= 8 then
+			return words[math.random(math.ceil(#words / 2), #words)]
+		end
 	end
-
-	local chosen_pos = positions[math.random(1, #positions)]
-	local nul_pos = data:find("\0", chosen_pos, true)
-	if not nul_pos then
-		return nil
-	end
-	local word = data:sub(chosen_pos, nul_pos - 1)
-	if not word or word == "" then
-		return nil
-	end
-	return word
+	return nil
 end
 
 -- First-run / empty-history fallback: picks a genuinely random headword out

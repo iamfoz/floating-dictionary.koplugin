@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [6.5.3] - 2026-12-25
+
+### Fixed
+
+- **Word Review** read the whole index of a dictionary to pick one random word, every time a book was opened or the device woke up. With a large dictionary that took more than 60 MB of memory for a moment, which small devices may not have. It now reads 32 KB.
+
 ## [6.5.2] - 2026-12-25
 
 ### Security
@@ -175,6 +181,7 @@ The oldest release on GitHub. Its package calls itself 6.0.1.
 There are no notes about older versions.
 
 [Unreleased]: https://github.com/iamfoz/floating-dictionary.koplugin/commits/main
+[6.5.3]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.3
 [6.5.2]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.2
 [6.5.1]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.1
 [6.5.0]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.0
