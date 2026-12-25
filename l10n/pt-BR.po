@@ -154,6 +154,9 @@ msgstr "Desmarcar tudo"
 msgid "Diagonal"
 msgstr "Diagonal"
 
+msgid "Dictionaries: %1 via FastDict, %2 via sdcv"
+msgstr "Dicionários: %1 via FastDict, %2 via sdcv"
+
 msgid "Dictionary"
 msgstr "Dicionário"
 
@@ -543,9 +546,6 @@ msgstr "Sólido médio"
 
 msgid "Start again"
 msgstr "Começar de novo"
-
-msgid "Status: %1 dictionaries via FastDict, %2 via sdcv"
-msgstr "Status: %1 dicionários via FastDict, %2 via sdcv"
 
 msgid "Status: error — using sdcv (see log)"
 msgstr "Status: erro — usando sdcv (veja o log)"

@@ -182,8 +182,9 @@ function L.getLanguage()
 	if chosen then
 		return chosen
 	end
-	-- KOReader writes "pt_BR" and "pt_PT", and "C" for English.
-	local code = G_reader_settings and G_reader_settings:readSetting("language")
+	-- KOReader writes "pt_BR" and "pt_PT", and "C" for English. Its setting is empty as long as it goes by the language of
+	-- the device.
+	local code = G_reader_settings and G_reader_settings:readSetting("language") or require("gettext").current_lang
 	code = type(code) == "string" and code:gsub("_", "-") or ""
 	if isAvailable(code) then
 		return code
@@ -202,25 +203,16 @@ function L.setLanguage(code)
 end
 
 -- Core lookup, drop-in replacement for gettext's _(). msgid is the literal
--- English source string. Falls back to English, then to msgid itself, so a
--- missing translation never shows a blank string.
+-- English source string, which is also what comes back without a translation,
+-- so a missing one never shows a blank string.
 function L.gettext(msgid)
-	local code = L.getLanguage()
-	if code == L.DEFAULT_LANGUAGE then
-		local catalog = loadLanguage(code)
-		local value = catalog[msgid]
-		if value ~= nil and value ~= "" then
-			return value
-		end
-		return msgid
+	local value = loadLanguage(L.getLanguage())[msgid]
+	if value == nil or value == "" then
+		value = msgid
 	end
-
-	local catalog = loadLanguage(code)
-	local value = catalog[msgid]
-	if value ~= nil and value ~= "" then
-		return value
-	end
-	return msgid
+	-- All languages here are written from left to right. KOReader marks its own
+	-- untranslated texts as such in an Arabic, Hebrew or Persian interface.
+	return require("gettext").wrapUntranslated(value)
 end
 
 return L

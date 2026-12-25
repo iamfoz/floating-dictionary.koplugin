@@ -48,14 +48,26 @@ end
 
 local BASE_LETTERS = {}
 for base, letters in pairs({
-	a = "àáâãäåāăą", ae = "æ", c = "çćĉċč", d = "ďđð", e = "èéêëēĕėęě", g = "ĝğġģ", h = "ĥħ", i = "ìíîïĩīĭįı", j = "ĵ",
-	k = "ķ", l = "ĺļľŀł", n = "ñńņňŋ", o = "òóôõöøōŏő", oe = "œ", r = "ŕŗř", s = "śŝşšș", ss = "ß", t = "ţťŧț", th = "þ",
-	u = "ùúûüũūŭůűų", w = "ŵ", y = "ýÿŷ", z = "źżž",
+	a = "àáâãäåāăąảạắằẳẵặấầẩẫậ", ae = "æ", c = "çćĉċč", d = "ďđð", e = "èéêëēĕėęěẻẽẹếềểễệ", g = "ĝğġģ", h = "ĥħ", i = "ìíîïĩīĭįıỉị", j = "ĵ",
+	k = "ķ", l = "ĺļľŀł", n = "ñńņňŋ", o = "òóôõöøōŏőỏọốồổỗộơớờởỡợ", oe = "œ", r = "ŕŗř", s = "śŝşšș", ss = "ß", t = "ţťŧț", th = "þ",
+	u = "ùúûüũūŭůűųủụưứừửữự", w = "ŵ", y = "ýÿŷỳỷỹỵ", z = "źżž",
+	["α"] = "ά", ["ε"] = "έ", ["η"] = "ή", ["ι"] = "ίϊΐ", ["ο"] = "ό", ["υ"] = "ύϋΰ", ["ω"] = "ώ", ["σ"] = "ς",
+	["е"] = "ё", -- as in a Russian dictionary
 }) do
 	for _, letter in ipairs(chars_of(letters)) do
 		BASE_LETTERS[letter] = base
 	end
 end
+
+-- Letters of their own that Unicode has at the end of the Cyrillic ones: they come after the letter before the "=". The number
+-- is a byte that no text has, higher than any letter that can follow, so that "ґ" is after all words with "г".
+for letters in ("г=ґѓ д=ђ е=є з=ѕ и=ії и=ј л=љ н=њ т=ћќ у=ў ч=џ"):gmatch("%S+") do
+	local before, after = letters:match("^(.-)=(.*)$")
+	for i, letter in ipairs(chars_of(after)) do
+		BASE_LETTERS[letter] = before .. string.char(252 + i)
+	end
+end
+BASE_LETTERS["й"] = "и\255" -- after "і" and "ї"
 
 -- What a word is sorted by in an alphabetical list: "Éxito" stands among the words
 -- with "e". The devices themselves have no such rules.

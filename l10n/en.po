@@ -154,6 +154,9 @@ msgstr "Deselect all"
 msgid "Diagonal"
 msgstr "Diagonal"
 
+msgid "Dictionaries: %1 via FastDict, %2 via sdcv"
+msgstr "Dictionaries: %1 via FastDict, %2 via sdcv"
+
 msgid "Dictionary"
 msgstr "Dictionary"
 
@@ -543,9 +546,6 @@ msgstr "Solid medium"
 
 msgid "Start again"
 msgstr "Start again"
-
-msgid "Status: %1 dictionaries via FastDict, %2 via sdcv"
-msgstr "Status: %1 dictionaries via FastDict, %2 via sdcv"
 
 msgid "Status: error — using sdcv (see log)"
 msgstr "Status: error — using sdcv (see log)"

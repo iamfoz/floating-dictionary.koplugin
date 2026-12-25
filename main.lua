@@ -312,6 +312,9 @@ end
 
 function FloatingDictionary:init()
 	Icons.moveOwn(self.path)
+	-- For KOReader's list of plugins, which has them from _meta.lua, where only KOReader's own translations are at hand.
+	FloatingDictionary.fullname = _("Floating Dictionary")
+	FloatingDictionary.description = _("Long-press a word to read what your dictionaries say about it, in a small card beside the word.")
 	self.enabled = self:isPreviewEnabled()
 	self.current_popup = nil -- the card on the screen
 	self.original_showDict = nil
@@ -1838,7 +1841,7 @@ function FloatingDictionary:mirrorWordToVocabBuilder(word, selected)
 	if highlight then
 		highlight.selected_text = selected
 	end
-	local book_title = (self.ui.doc_props and self.ui.doc_props.display_title) or _("Dictionary lookup")
+	local book_title = (self.ui.doc_props and self.ui.doc_props.display_title) or require("gettext")("Dictionary lookup") -- as KOReader calls it
 	local ok, err = pcall(function()
 		self.ui:handleEvent(Event:new("WordLookedUp", word, book_title, true)) -- is_manual: true
 	end)
@@ -3924,7 +3927,7 @@ function FloatingDictionary:genFastDictMenu()
 						n_bad = n_bad + 1
 					end
 				end
-				return T(_("Status: %1 dictionaries via FastDict, %2 via sdcv"), n_ok, n_bad)
+				return T(_("Dictionaries: %1 via FastDict, %2 via sdcv"), n_ok, n_bad)
 			end,
 			keep_menu_open = true,
 			callback = function() end,

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [6.5.5] - 2026-12-25
+
+### Fixed
+
+- **Saved words** are in the order of the alphabet in Greek, Russian, Ukrainian and Serbian, too. Words with an accent, or with letters such as `ё` and `є`, stood at the end or at the beginning. In Vietnamese, words with accented letters now stand with the letter they are made of.
+- **The language** also follows KOReader if KOReader takes it from the device, as on Android, and not from its own menu.
+- **KOReader's list of plugins** shows the name and the description of the plugin in its language.
+- In an Arabic, Hebrew or Persian interface, the full stops and brackets of the plugin's texts stood on the wrong side.
+- The status of FastDict spoke of "1 dictionaries".
+
 ## [6.5.4] - 2026-12-25
 
 ### Fixed
@@ -191,6 +201,7 @@ The oldest release on GitHub. Its package calls itself 6.0.1.
 There are no notes about older versions.
 
 [Unreleased]: https://github.com/iamfoz/floating-dictionary.koplugin/commits/main
+[6.5.5]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.5
 [6.5.4]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.4
 [6.5.3]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.3
 [6.5.2]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.2

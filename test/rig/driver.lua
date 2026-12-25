@@ -538,11 +538,11 @@ function t:plain(text)
     return (text:gsub("\226\129[\166-\169]", ""))
 end
 
--- nth string matching a Lua pattern
+-- nth string matching a Lua pattern, with its invisible marks or without them
 function t:find_text(pattern, nth, only_top)
     local n = 0
     for _, entry in ipairs(self:texts(only_top)) do
-        if entry.text:find(pattern) then
+        if entry.text:find(pattern) or self:plain(entry.text):find(pattern) then
             n = n + 1
             if n == (nth or 1) then
                 return entry

@@ -4,7 +4,7 @@
 
 Long-press a word and the card appears, with the definition, the name of the dictionary, and buttons such as **Highlight**, **Wikipedia**, **Translate** and **Save for review**. The words you save come back later as a short question, in a list, and as flashcards.
 
-**Current version: 6.5.4**
+**Current version: 6.5.5**
 
 ---
 
@@ -47,7 +47,7 @@ What is new in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Requirements
 
-- **KOReader.** The plugin is tested with a build that is newer than v2026.07.2, and written to work from v2024.11 on.
+- **KOReader.** The plugin is tested with a build that is newer than v2026.07.2, and written to work from v2024.11 on. With the older versions, only the main things have been tried: looking words up, saving them, highlighting and flashcards.
 - At least one **StarDict dictionary**. If you have none, the card offers KOReader's list of free ones.
 - An internet connection, but only for Wikipedia, Translate, downloads and updates.
 
@@ -269,6 +269,7 @@ This needs a KOReader that comes with the certificates to check GitHub with, suc
 1. Set the version in `_meta.lua` and at the top of this file. In `CHANGELOG.md`, put what is under **Unreleased** under the new version and the date, and add its link at the end of the file. Commit.
 2. Run `tools/build_release.sh`. It packs the last commit into `floatingdictionary.koplugin.zip`.
 3. Make a release on GitHub whose tag is the version, such as `v6.5.0`, and attach the zip file. Keep its name, by which ZenPM and installed copies know it. Copy the new part of `CHANGELOG.md` into its description: readers see it before they install the update.
+4. Bring the source for ZenPM up to date, or readers who installed the plugin through it are not offered the release: `git switch zenpm`, `python3 update.py`, commit and push.
 
 If you draw a new icon for `floatingdictionary-images`, or an old one anew, give the file a new name and add it to the list in `floatingdictionary_icons.lua`. What is not in the list counts as the reader's own, so keep the entries of old icons as well.
 

@@ -38,7 +38,7 @@ return function(t)
     t:check(enabled[2] and enabled[3], "the files can be made")
     local message = build("Build index caches now")
     t:check(message:find("caches ready", 1, true) and not message:find("sdcv", 1, true), "all are made: " .. message)
-    t:eq(rows()[4], "Status: 3 dictionaries via FastDict, 0 via sdcv", "and in use")
+    t:eq(rows()[4], "Dictionaries: 3 via FastDict, 0 via sdcv", "and in use")
 
     lfs.dir = dir_of
 
@@ -55,7 +55,7 @@ return function(t)
     write("damaged.dict", "water")
     message = build("Rebuild index caches")
     t:check(message:find("caches ready", 1, true) and message:find("still answers for: Damaged", 1, true), "the others are made all the same: " .. message)
-    t:eq(rows()[4], "Status: 3 dictionaries via FastDict, 1 via sdcv", "and the status says so")
+    t:eq(rows()[4], "Dictionaries: 3 via FastDict, 1 via sdcv", "and the status says so")
 
     local menu = t:open_menu("Floating Dictionary", "Dictionary", "Fast lookups")
     t:tap_row(menu, "Enable instant lookups")

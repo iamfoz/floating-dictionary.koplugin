@@ -100,6 +100,21 @@ T.add("textutil: the order of words with accents", function()
     local words = { "zebra", "éxito", "fox", "dog", "niño", "œuvre", "nube", "река", "łódź", "exit", "lord" }
     table.sort(words, function(a, b) return TextUtil.sortKey(a) < TextUtil.sortKey(b) end)
     T.eq(table.concat(words, " "), "dog exit éxito fox łódź lord niño nube œuvre zebra река", "alphabetical")
+
+    for _, sorted in ipairs({
+        "αλάτι άνθρωπος βιβλίο όχι ψωμί ώρα",
+        "ёлка ель жук искать йод яблоко",
+        "гора ґанок день ехо єдиний зима ива інший їжак йод калина яблуко",
+        "ấm anh ba đi em",
+        "дом ђак ива јабука лист људи нога њива",
+    }) do
+        local shuffled = {}
+        for word in sorted:gmatch("%S+") do
+            table.insert(shuffled, 1, word)
+        end
+        table.sort(shuffled, function(a, b) return TextUtil.sortKey(a) < TextUtil.sortKey(b) end)
+        T.eq(table.concat(shuffled, " "), sorted, "the order of the alphabet")
+    end
 end)
 
 T.add("textutil: a word saved with a straight apostrophe", function()

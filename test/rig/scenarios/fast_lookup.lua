@@ -56,7 +56,7 @@ return function(t)
     t:eq(look_up("river"), "river (Rig English), river (Rig Español), river (" .. PLAIN .. ")", "the others still answer")
     local status
     for _, row in ipairs(t:crawl_menu()) do
-        status = status or row.text:match("^Status: .*")
+        status = status or row.text:match("^Dictionaries: .*")
     end
-    t:eq(status, "Status: 4 dictionaries via FastDict, 1 via sdcv", "the status row says so")
+    t:eq(status, "Dictionaries: 4 via FastDict, 1 via sdcv", "the status row says so")
 end
