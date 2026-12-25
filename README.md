@@ -4,7 +4,7 @@
 
 Long-press a word and the card appears, with the definition, the name of the dictionary, and buttons such as **Highlight**, **Wikipedia**, **Translate** and **Save for review**. The words you save come back later as a short question, in a list, and as flashcards.
 
-**Current version: 6.5.1**
+**Current version: 6.5.2**
 
 ---
 
@@ -236,9 +236,9 @@ When you tap one on the card, the card closes and the plugin takes over. The wor
 
 ### Automatic Update
 
-**Floating Dictionary > Check for updates** looks for a new release on GitHub, shows what is new, and installs it if you want. The download is checked and unpacked beside the installed version, which it only replaces as a whole. If anything goes wrong, nothing changes. Your own icons are kept.
+**Floating Dictionary > Check for updates** looks for a new release on GitHub, shows what is new, and installs it if you want. The server has to prove that it is GitHub, and the download is checked and unpacked beside the installed version, which it only replaces as a whole. If anything goes wrong, nothing changes. Your own icons are kept.
 
-This needs KOReader v2025.10 or newer.
+This needs a KOReader that comes with the certificates to check GitHub with, such as v2026.07.2. Version 2025.10 has none, so [update by hand](#manual-update) there.
 
 ### Manual Update
 

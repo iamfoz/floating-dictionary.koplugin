@@ -161,36 +161,117 @@ end
 
 -- Network ----------------------------------------------------------------------
 
--- Returns the HTTP status, or a word like "timeout".
-local function fetch(url, sink)
-	local http = require("socket.http")
-	local socket = require("socket")
-	local code = socket.skip(1, http.request{
-		url = url,
-		-- KOReader's own would also name the device.
-		headers = { ["User-Agent"] = "KOReader-FloatingDictionary-Updater" },
-		sink = sink,
-	})
-	require("socketutil"):reset_timeout()
-	return code
+-- What fetch() returns besides the HTTP status and words like "timeout".
+local NO_CERTIFICATES = "no certificates"
+local PROXY = "proxy"
+
+-- The certificates of the authorities that vouch for servers. KOReader comes with them since 2026, a computer has them
+-- anyway.
+local CA_FILES = {
+	"data/ca-bundle.crt", -- in the folder of KOReader, which it runs in
+	"/etc/ssl/certs/ca-certificates.crt",
+	"/etc/pki/tls/certs/ca-bundle.crt",
+	"/etc/ssl/ca-bundle.pem",
+	"/etc/ssl/cert.pem",
+}
+
+local function findCaFile()
+	for _i, path in ipairs(CA_FILES) do
+		if lfs.attributes(path, "mode") == "file" then
+			return path
+		end
+	end
 end
 
-local function fetchText(url)
+-- Is the certificate made out to this host? "*.example.org" stands for one more part in front of the name.
+local function isIssuedTo(certificate, host)
+	host = host:lower()
+	local names = (certificate:extensions() or {})["2.5.29.17"] -- subjectAltName
+	for _i, name in ipairs(names and names.dNSName or {}) do
+		name = name:lower()
+		local parent = name:match("^%*(%.[^*]+%.[^*]+)$")
+		if name == host or parent and parent == host:match("^[^.]+(%..+)$") then
+			return true
+		end
+	end
+	return false
+end
+
+-- Makes the connections for a request to this host. KOReader itself did not check who answers until late in 2026: anybody
+-- who runs the Wi-Fi network could have sent another plugin.
+local function connector(host, ca_file)
+	local socket = require("socket")
+	local create = require("ssl.https").tcp{ verify = "peer", cafile = ca_file }
+	return function()
+		local connection = create()
+		local connect = connection.connect
+		function connection:connect(address, port)
+			-- Older versions of KOReader leave an encrypted request to the proxy, which could answer what it likes.
+			socket.try(address == host, PROXY)
+			socket.try(connect(self, address, port))
+			local certificate = self:getpeercertificate()
+			socket.try(certificate and isIssuedTo(certificate, host), "certificate of another server")
+			return 1
+		end
+		return connection
+	end
+end
+
+-- Returns the HTTP status, or a word like "timeout".
+-- makeSink: called for each request, as a redirection has an answer of its own
+local function fetch(address, makeSink)
+	local http = require("socket.http")
+	local url = require("socket.url")
+	local ca_file = findCaFile()
+	if not ca_file then
+		return NO_CERTIFICATES
+	end
+	-- LuaSocket would follow a redirection without checking the certificate.
+	for _i = 1, 5 do
+		local parts = url.parse(address)
+		if parts.scheme ~= "https" or not parts.host then
+			return "not https"
+		end
+		local result, code, headers = http.request{
+			url = address,
+			-- KOReader's own would also name the device.
+			headers = { ["User-Agent"] = "KOReader-FloatingDictionary-Updater" },
+			sink = makeSink(),
+			redirect = false,
+			create = connector(parts.host, ca_file),
+		}
+		if not result then
+			return code
+		end
+		local location = headers and headers.location
+		if not location or code ~= 301 and code ~= 302 and code ~= 303 and code ~= 307 and code ~= 308 then
+			return code
+		end
+		address = url.absolute(address, location)
+	end
+	return "too many redirections"
+end
+
+local function fetchText(address)
 	local socketutil = require("socketutil")
 	socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
-	local chunks = {}
-	local code = fetch(url, (socketutil.table_sink(chunks)))
-	return code, table.concat(chunks)
+	local chunks
+	local code = fetch(address, function()
+		chunks = {}
+		return (socketutil.table_sink(chunks))
+	end)
+	socketutil:reset_timeout()
+	return code, table.concat(chunks or {})
 end
 
-local function fetchFile(url, path)
-	local file, err = io.open(path, "wb")
-	if not file then
-		return err
-	end
+local function fetchFile(address, path)
 	local socketutil = require("socketutil")
 	socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT, socketutil.FILE_TOTAL_TIMEOUT)
-	return fetch(url, socketutil.file_sink(file))
+	local code = fetch(address, function()
+		return socketutil.file_sink(io.open(path, "wb"))
+	end)
+	socketutil:reset_timeout()
+	return code
 end
 
 local function explainCode(code)
@@ -198,6 +279,12 @@ local function explainCode(code)
 		return _("GitHub has received too many requests from this network. Please try again in an hour.")
 	elseif type(code) == "number" then
 		return T(_("GitHub answered with error %1. Please try again later."), code)
+	elseif code == NO_CERTIFICATES then
+		return _("This version of KOReader cannot check that an update comes from GitHub. Please update KOReader, or install the new version by hand.")
+	elseif code == PROXY then
+		return _("This version of KOReader cannot check that an update comes from GitHub when it uses a proxy. Please switch the proxy off, or install the new version by hand.")
+	elseif tostring(code):find("certificate", 1, true) then
+		return _("The server could not prove that it is GitHub. Please check that the date and time of the device are right. If they are, this network cannot be trusted with an update.")
 	end
 	return T(_("GitHub could not be reached (%1). Please check the connection and try again."), code or "?")
 end
@@ -358,7 +445,8 @@ local function install(zip_path, work_folder)
 	if not files then
 		return nil, reason
 	end
-	local version = tostring(readTable(new .. "/_meta.lua").version)
+	-- Read, not run: nothing of a new version runs before KOReader restarts.
+	local version = readFile(new .. "/_meta.lua"):match("version%s*=%s*[\"']([^\"'\n]+)[\"']") or "?"
 	if not isOlder(running_version, version) then
 		return nil, T(_("The files of this release are those of version %1."), version)
 	end

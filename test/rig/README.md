@@ -4,7 +4,7 @@ Each scenario starts KOReader without a screen, opens a small test book, touches
 
 ## Running Them
 
-You need desktop Linux, Python 3, and a build of KOReader for it: unpack the Linux archive of a release or a nightly build. The folder to name is the one with `reader.lua` in it.
+You need desktop Linux, Python 3, `openssl` (for `update_secure`), and a build of KOReader for it: unpack the Linux archive of a release or a nightly build. The folder to name is the one with `reader.lua` in it.
 
 ```sh
 python3 test/rig/run.py --koreader ~/koreader/lib/koreader                       # everything: a few minutes

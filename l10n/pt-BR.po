@@ -604,6 +604,9 @@ msgstr "O máximo que o cartão pode ocupar da altura da tela. Ele só tem a alt
 msgid "The new version could not be written (%1)."
 msgstr "Não foi possível gravar a nova versão (%1)."
 
+msgid "The server could not prove that it is GitHub. Please check that the date and time of the device are right. If they are, this network cannot be trusted with an update."
+msgstr "O servidor não conseguiu provar que é o GitHub. Verifique se a data e a hora do dispositivo estão certas. Se estiverem, não se pode confiar nesta rede para uma atualização."
+
 msgid "The size of the text on the card. Without a choice of yours, it follows the size that is set for KOReader's dictionary window."
 msgstr "O tamanho do texto do cartão. Se você não escolher nenhum, ele segue o tamanho definido para a janela de dicionário do KOReader."
 
@@ -624,6 +627,12 @@ msgstr "Este livro (%1)"
 
 msgid "This release does not contain a working Floating Dictionary."
 msgstr "Esta publicação não contém um Dicionário Flutuante funcional."
+
+msgid "This version of KOReader cannot check that an update comes from GitHub when it uses a proxy. Please switch the proxy off, or install the new version by hand."
+msgstr "Esta versão do KOReader não consegue verificar se uma atualização vem do GitHub quando usa um proxy. Desative o proxy ou instale a nova versão manualmente."
+
+msgid "This version of KOReader cannot check that an update comes from GitHub. Please update KOReader, or install the new version by hand."
+msgstr "Esta versão do KOReader não consegue verificar se uma atualização vem do GitHub. Atualize o KOReader ou instale a nova versão manualmente."
 
 msgid "This version of KOReader cannot unpack updates. Please update KOReader, or install the new version by hand."
 msgstr "Esta versão do KOReader não consegue descompactar atualizações. Atualize o KOReader ou instale a nova versão manualmente."

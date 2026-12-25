@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [6.5.2] - 2026-12-25
+
+### Security
+
+- **Check for updates** only accepts an answer from a server that can prove to be GitHub. In KOReader up to v2026.07.2 at least, nothing checked that, so whoever ran the Wi-Fi network could have put another plugin in place of an update. If you are on a network that you do not trust, install this version by hand or with ZenPM, because the version you have now still updates the old way.
+- Nothing of a new version runs before KOReader restarts.
+
+### Changed
+
+- Updating from within KOReader needs a version that comes with certificates, such as v2026.07.2. An older one says so. If you have set a proxy, KOReader up to v2026.07.2 cannot check GitHub through it, and says that, too.
+
 ## [6.5.1] - 2026-12-23
 
 ### Changed
@@ -164,6 +175,7 @@ The oldest release on GitHub. Its package calls itself 6.0.1.
 There are no notes about older versions.
 
 [Unreleased]: https://github.com/iamfoz/floating-dictionary.koplugin/commits/main
+[6.5.2]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.2
 [6.5.1]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.1
 [6.5.0]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.0
 [6.2.5]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.2.5
