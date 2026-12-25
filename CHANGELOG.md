@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [6.6.0] - 2026-12-25
+
+### Added
+
+- **Export your saved words** for Anki or a spreadsheet, with definition, sentence and book: in the menu of the word list, for the words it shows or those you have selected.
+- **The card says when you saved a word before**, and in which book if it was another one. **Show the saved word** in the menu of the heading opens its flashcard, with the sentence.
+
+### Changed
+
+- Names of sound files, such as `river.wav`, no longer stand in the definitions of dictionaries that come with recordings.
+
 ## [6.5.5] - 2026-12-25
 
 ### Fixed
@@ -201,10 +212,7 @@ The oldest release on GitHub. Its package calls itself 6.0.1.
 There are no notes about older versions.
 
 [Unreleased]: https://github.com/iamfoz/floating-dictionary.koplugin/commits/main
-[6.5.5]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.5
-[6.5.4]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.4
-[6.5.3]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.3
-[6.5.2]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.2
+[6.6.0]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.6.0
 [6.5.1]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.1
 [6.5.0]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.0
 [6.2.5]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.2.5

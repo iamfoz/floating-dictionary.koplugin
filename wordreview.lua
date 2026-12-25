@@ -460,6 +460,10 @@ function WordReview:showManageWordsScreen(plugin)
 	return WordScreens.showWords(plugin)
 end
 
+function WordReview:showWord(plugin, word)
+	return WordScreens.showWord(plugin, word)
+end
+
 function WordReview:showFlashcards(plugin)
 	return WordScreens.showFlashcards(plugin)
 end

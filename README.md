@@ -4,7 +4,7 @@
 
 Long-press a word and the card appears, with the definition, the name of the dictionary, and buttons such as **Highlight**, **Wikipedia**, **Translate** and **Save for review**. The words you save come back later as a short question, in a list, and as flashcards.
 
-**Current version: 6.5.5**
+**Current version: 6.6.0**
 
 ---
 
@@ -37,7 +37,7 @@ What is new in each version is in [CHANGELOG.md](CHANGELOG.md).
 - **Look-ups inside definitions:** long-press a word in a definition, or tap a link. A trail at the top leads back.
 - **Buttons of your choice:** Highlight, Fulltext search, Wikipedia, Save for review, Translate, and those of other plugins, such as X-Ray or AI assistants. Each can have your own text or an icon.
 - **A small menu** beside the word, with up to five buttons.
-- **Word Review:** saved words keep their sentence and their book. A review card, a list and flashcards help you to learn them, and they can go to KOReader's Vocabulary Builder as well.
+- **Word Review:** saved words keep their sentence and their book. A review card, a list and flashcards help you to learn them, and they can go to KOReader's Vocabulary Builder, or in a file to Anki, as well.
 - **Fifteen more highlight styles**, and **Smart Highlight** for marking several words without a question.
 - **Fast lookups** without starting another program for every word (FastDict).
 - **Made to fit:** font, text size, height, border and place of the card, in English, Spanish, Portuguese and Brazilian Portuguese.
@@ -138,7 +138,15 @@ Under **Word Review** you can switch both occasions off, or change the **Word so
 Open **Word Review** in KOReader's menu with the magnifier, in a book or in the file browser. The words are sorted into **This Book**, **All** and **Mastered**.
 
 - Tap a word for its flashcard, where you can delete it as well.
-- Long-press a word to select several and delete them.
+- Long-press a word to select several, and delete or export them.
+
+When you look up a word that you have saved before, the card says when, and in which book if it was another one. Tap the heading and choose **Show the saved word** for its sentence.
+
+### Export to Anki
+
+In the menu of the list, **Export these words** writes the words of the tab you are on to `floatingdictionary_words.tsv` in KOReader's folder, in place of the last export. Each line has the word, the definition of your first dictionary, the sentence, the book, its author and the date, separated by tabs.
+
+Copy the file to a computer. In Anki, choose **File > Import**: the word becomes the front of the card and the definition its back. If your note type has more fields, you can pick them for the other columns. Words that are in Anki already are updated. For a spreadsheet, import it as text in UTF-8, separated by tabs.
 
 ### Flashcards
 

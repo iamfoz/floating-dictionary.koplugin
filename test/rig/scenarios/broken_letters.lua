@@ -8,6 +8,7 @@ return function(t)
     t:wait_for(function() return t:card() end)
     t:check(t:card() ~= nil, "a word can be looked up although a dictionary has such a headword")
     t:close_windows()
+    t:check(not words.exists(words.FILE), "a look-up does not start the search for the words of older versions")
 
     -- Versions up to 6.2.4 cut a sentence after 300 bytes, also in the middle of a letter.
     words.old_file(words.old_book("other.html", "Another Book"), {

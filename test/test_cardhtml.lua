@@ -81,3 +81,20 @@ T.add("cardhtml: a sentence with its word in bold", function()
     T.eq(CardHtml.fromSentence("Nothing here.", "river"),
         '<div class="floatingdictionary-text">Nothing here.</div>', "a sentence without it")
 end)
+
+T.add("cardhtml: recordings that nothing can play are left out", function()
+    for text, expected in pairs({
+        ["<rref>river.wav</rref><b>river</b>"] = "<b>river</b>",
+        ["[s]river.WAV[/s] a stream"] = " a stream",
+        ['<a href="sound://river.mp3"><img src="spk.png"/></a> a stream'] = " a stream",
+        ["<a class='s' href='river.ogg'>river.ogg</a>x"] = "x",
+        ['<a href="sound://river.mp3">/ˈrɪvə/</a>'] = "/ˈrɪvə/",
+        ['<a name="x"/><a href="sound://y">y.wav</a>z'] = '<a name="x"/>z',
+        ["<rref>pic.jpg</rref>"] = "<rref>pic.jpg</rref>",
+        ['<a href="bword://river">river</a>'] = '<a href="bword://river">river</a>',
+        ["The ending .wav, [s] and [s]trong[/s]"] = "The ending .wav, [s] and [s]trong[/s]",
+    }) do
+        T.eq(CardHtml.withoutSounds(text), expected, text)
+    end
+    T.eq(CardHtml.withoutSounds(nil), "")
+end)

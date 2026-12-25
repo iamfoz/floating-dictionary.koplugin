@@ -143,6 +143,7 @@ local function countWords(books)
 end
 
 -- Writes a file so that it is either complete or not there at all.
+-- Returns whether all of it is in the file, or the error.
 local function writeCompletely(path, text)
 	local file, err = io.open(path, "wb")
 	if not file then
@@ -161,6 +162,8 @@ local function writeCompletely(path, text)
 	os.remove(path)
 	return false, write_err or flush_err or close_err or "incomplete"
 end
+
+WordStore.writeFile = writeCompletely
 
 -- Saves all words. The file from before is kept as a second copy, and takes over
 -- if this one should ever be unreadable. Returns whether it worked.
@@ -575,17 +578,20 @@ end
 --- All saved words, the last saved one first.
 -- @param ui the reader or the file browser
 -- @bool only_this_book leaves out the words of the other books
-function WordStore.rows(ui, only_this_book)
+-- @string word leaves out all other words
+function WordStore.rows(ui, only_this_book, word)
 	load(ui)
 	-- Once in every session: some books may have been out of reach the first time, on a memory card for example.
-	if not only_this_book and not has_looked_everywhere and importAllOldFiles() then
+	if not only_this_book and not word and not has_looked_everywhere and importAllOldFiles() then
 		save()
 	end
 	local this_book = openBook(ui)
 	local rows = {}
 	for _, book in ipairs(only_this_book and { this_book } or store.books) do
 		for key, entry in pairs(book.words) do
-			rows[#rows + 1] = makeRow(book, key, entry, book == this_book)
+			if not word or key == word then
+				rows[#rows + 1] = makeRow(book, key, entry, book == this_book)
+			end
 		end
 	end
 	table.sort(rows, function(a, b)
@@ -595,6 +601,15 @@ function WordStore.rows(ui, only_this_book)
 		return a.key < b.key
 	end)
 	return rows
+end
+
+--- The last time a word was saved, in any book, or nil. It is asked for in every look-up, so it does not start the search
+-- for the files of older versions, which can take a while.
+function WordStore.lastSave(ui, word)
+	if not store and not isFile(filePath()) then
+		return nil
+	end
+	return WordStore.rows(ui, false, word)[1]
 end
 
 --- The number of words that have been learnt.

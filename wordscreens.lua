@@ -31,6 +31,7 @@ local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalScrollBar = require("ui/widget/verticalscrollbar")
 local VerticalSpan = require("ui/widget/verticalspan")
+local WordExport = require("wordexport")
 local WordStore = require("wordstore")
 local _ = require("l10n").gettext
 
@@ -227,6 +228,14 @@ local function newText(text, width, height, max_size, min_size, max_lines, field
 		widget:free()
 		size = size - 1
 	end
+end
+
+local function deleteRow(plugin, row)
+	local is_deleted = WordStore.remove({ row })
+	if not is_deleted then
+		plugin:notify(_("The change could not be saved."))
+	end
+	return is_deleted
 end
 
 -- The flashcards ---------------------------------------------------------------
@@ -552,7 +561,8 @@ function Flashcards:makeBack(width, height, row)
 	})
 	local room = height - word:getSize().h - dictionary:getSize().h - 4 * GAP
 
-	local html = entry.is_html and entry.definition or CardHtml.fromText(entry.definition)
+	local definition = CardHtml.withoutSounds(entry.definition)
+	local html = entry.is_html and definition or CardHtml.fromText(definition)
 	local fields = self.plugin:getPage(html, entry.is_html and entry.css, entry.dictionary_resource_directory)
 	fields.width, fields.height, fields.dialog = width, room, self
 	fields.css = fields.css .. "\na[href] { text-decoration: none; }" -- links lead nowhere here
@@ -658,7 +668,7 @@ local WordList = Panel:extend({
 function WordList:init()
 	self.has_book = self.plugin.ui.document ~= nil
 	self:loadRows()
-	self.tab = self.has_book and (#self.tabs.book > 0 or #self.tabs.all == 0) and "book" or "all"
+	self.tab = self.tab or self.has_book and (#self.tabs.book > 0 or #self.tabs.all == 0) and "book" or "all"
 	Panel.init(self)
 end
 
@@ -793,6 +803,9 @@ function WordList:showMenu()
 				self.ticked = {}
 				self:update()
 			end),
+			newRow(_("Export selected"), has_ticked, function()
+				WordExport.run(self.plugin, self:getTicked(), self)
+			end),
 			newRow(_("Delete selected"), has_ticked, function()
 				self:deleteTicked()
 			end),
@@ -805,6 +818,9 @@ function WordList:showMenu()
 			newRow(_("Select multiple"), #self.tabs[self.tab] > 0, function()
 				self.ticked = {}
 				self:update()
+			end),
+			newRow(_("Export these words"), #self.tabs[self.tab] > 0, function()
+				WordExport.run(self.plugin, self.tabs[self.tab], self)
 			end),
 			newRow(_("Delete all saved words"), #self.rows > 0, function()
 				self:confirmDelete(_("Delete ALL saved words, from every book?\nThis cannot be undone."), WordStore.removeAll)
@@ -1037,11 +1053,7 @@ function WordList:makeLines(words, width, height)
 							rows = words,
 							index = index,
 							delete_callback = function(row_to_delete)
-								local is_deleted = WordStore.remove({ row_to_delete })
-								if not is_deleted then
-									self.plugin:notify(_("The change could not be saved."))
-								end
-								return is_deleted
+								return deleteRow(self.plugin, row_to_delete)
 							end,
 						})
 					end
@@ -1080,6 +1092,32 @@ end
 -- @param plugin the FloatingDictionary
 function WordScreens.showWords(plugin)
 	UIManager:show(WordList:new({ plugin = plugin }))
+end
+
+--- Shows the flashcard of one word, or several if it is saved in several books.
+function WordScreens.showWord(plugin, word)
+	local rows = WordStore.rows(plugin.ui, false, word)
+	if #rows == 0 then
+		return true
+	end
+	local is_deleted
+	UIManager:show(Flashcards:new({
+		plugin = plugin,
+		rows = rows,
+		delete_callback = function(row)
+			is_deleted = deleteRow(plugin, row)
+			return is_deleted
+		end,
+		close_callback = function(tab)
+			if is_deleted then
+				plugin:onSavedWordDeleted(word)
+			end
+			if tab then
+				UIManager:show(WordList:new({ plugin = plugin, tab = tab }))
+			end
+		end,
+	}))
+	return true
 end
 
 --- Goes straight to a round of flashcards, in random order: the words to learn of the open book, or of all books if it has

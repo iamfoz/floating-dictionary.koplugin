@@ -717,3 +717,27 @@ msgstr "nenhum"
 
 msgid "who created Floating Dictionary and gave it freely to everyone"
 msgstr "que criou o Dicionário Flutuante e o partilhou livremente com toda a gente"
+
+msgid "Export selected"
+msgstr "Exportar selecionadas"
+
+msgid "Export these words"
+msgstr "Exportar estas palavras"
+
+msgid "Show the saved word"
+msgstr "Ver a palavra guardada"
+
+msgid "Saved on %1"
+msgstr "Guardada em %1"
+
+msgid "Saved on %1 in “%2”"
+msgstr "Guardada em %1 em «%2»"
+
+msgid "Looking up the saved words: %1 of %2.\nTap to stop."
+msgstr "A procurar as palavras guardadas: %1 de %2.\nToque para parar."
+
+msgid "%1 word(s) exported to this file:\n%2\n\nCopy it to a computer and open it with File > Import in Anki, or in a spreadsheet."
+msgstr "%1 palavra(s) exportada(s) para este ficheiro:\n%2\n\nCopie-o para um computador e abra-o com Ficheiro > Importar no Anki, ou numa folha de cálculo."
+
+msgid "The file could not be written:\n%1"
+msgstr "Não foi possível escrever o ficheiro:\n%1"

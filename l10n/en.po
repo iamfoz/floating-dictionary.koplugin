@@ -717,3 +717,27 @@ msgstr "none"
 
 msgid "who created Floating Dictionary and gave it freely to everyone"
 msgstr "who created Floating Dictionary and gave it freely to everyone"
+
+msgid "Export selected"
+msgstr "Export selected"
+
+msgid "Export these words"
+msgstr "Export these words"
+
+msgid "Show the saved word"
+msgstr "Show the saved word"
+
+msgid "Saved on %1"
+msgstr "Saved on %1"
+
+msgid "Saved on %1 in “%2”"
+msgstr "Saved on %1 in “%2”"
+
+msgid "Looking up the saved words: %1 of %2.\nTap to stop."
+msgstr "Looking up the saved words: %1 of %2.\nTap to stop."
+
+msgid "%1 word(s) exported to this file:\n%2\n\nCopy it to a computer and open it with File > Import in Anki, or in a spreadsheet."
+msgstr "%1 word(s) exported to this file:\n%2\n\nCopy it to a computer and open it with File > Import in Anki, or in a spreadsheet."
+
+msgid "The file could not be written:\n%1"
+msgstr "The file could not be written:\n%1"

@@ -2,6 +2,7 @@ local Device = require("device")
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
+local datetime = require("datetime")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local Dispatcher = require("dispatcher")
 local FontList = require("fontlist")
@@ -24,7 +25,7 @@ local userpatch = require("userpatch")
 -- without looking at theirs, and theirs are put back afterwards.
 local L10n, TextUtil, CardHtml, Card, EntryMenu, LookupHelp, PluginButtons, Arrange, HighlightStyles, Icons, Updater, About, WordStore, WordReview, engine_mod
 do
-	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "arrange", "highlightstyles", "dictzip", "stardict", "engine", "updater", "floatingdictionary_about", "floatingdictionary_icons", "wordstore", "wordscreens", "wordreview" }
+	local names = { "l10n", "textutil", "cardhtml", "card", "entrymenu", "lookuphelp", "pluginbuttons", "arrange", "highlightstyles", "dictzip", "stardict", "engine", "updater", "floatingdictionary_about", "floatingdictionary_icons", "wordstore", "wordexport", "wordscreens", "wordreview" }
 	local others = {}
 	for _, name in ipairs(names) do
 		others[name], package.loaded[name] = package.loaded[name], nil
@@ -331,6 +332,7 @@ function FloatingDictionary:init()
 	self.cascade_dict_self = nil -- KOReader's ReaderDictionary
 	self.pending_cascade_step = false -- a word in the definition is being looked up: the answer goes on with the session
 	self.saves = {} -- [word] = what "Save" did in this session, see getSave()
+	self.earlier_saves = {} -- [word] = where it was saved before, see getEarlierSave()
 	self.sent_to_vocab_builder = {} -- [word] = true if Vocabulary Builder got it in this session
 	self.entry_menu = nil -- what a tap on the heading has opened
 
@@ -2226,7 +2228,7 @@ function FloatingDictionary:patchDictionary()
 	dictionary.showDict = function(dict_self, word, results, boxes, link, dict_close_callback)
 		plugin.enabled = plugin:isPreviewEnabled()
 		if not plugin.pending_cascade_step then
-			plugin.saves, plugin.sent_to_vocab_builder = {}, {}
+			plugin.saves, plugin.earlier_saves, plugin.sent_to_vocab_builder = {}, {}, {}
 		end
 		if plugin.word_taken_by_vocab_builder then
 			plugin.sent_to_vocab_builder[plugin.word_taken_by_vocab_builder] = true
@@ -2636,12 +2638,34 @@ function FloatingDictionary:getSave(word)
 	return save
 end
 
+-- Where a word was saved for review before this look-up began, in this book or in another one: the last time, as
+-- wordstore.lua has it, or nil.
+function FloatingDictionary:getEarlierSave(word)
+	if self.earlier_saves[word] == nil then
+		local ok, row = pcall(WordStore.lastSave, self.ui, word)
+		if not ok then -- never get in the way of the card
+			logger.warn("FloatingDictionary: could not look for a saved word:", row)
+		end
+		self.earlier_saves[word] = ok and row or false
+	end
+	return self.earlier_saves[word] or nil
+end
+
+-- The reader has deleted a saved word from its flashcard, which stood in front of the card.
+function FloatingDictionary:onSavedWordDeleted(word)
+	self.earlier_saves[word] = nil
+	if self.current_popup then
+		self:showStep()
+	end
+end
+
 -- "Save" on the card and in the small menu. The button then says that the word is saved, and a second tap takes it back.
 -- is_button_gone: it is closed by the tap, so there is a message in any case.
 function FloatingDictionary:toggleSaved(word, selected, is_button_gone)
 	if word == "" then
 		return self:notify(_("Nothing to save."))
 	end
+	self:getEarlierSave(word) -- as long as it is not the new one
 	local save, message = self:getSave(word), nil
 	if save then
 		local is_undone
@@ -3169,8 +3193,8 @@ end
 -- A card for one entry, as the reader's settings want it. number and count: which of the entries it is. fields: where
 -- it stands, and what its buttons do.
 function FloatingDictionary:newCard(word, result, number, count, fields)
-	local definition, is_html = result.definition, result.is_html
-	if not definition or definition == "" then
+	local definition, is_html = CardHtml.withoutSounds(result.definition), result.is_html
+	if not definition:find("%S") then
 		definition, is_html = _("No definition."), false
 	end
 
@@ -3384,7 +3408,15 @@ function FloatingDictionary:showStep(direction)
 		trail[i] = earlier.word
 	end
 	local actions, tabs, transient = self:newCardButtons(step, entry)
+	local saved = not entry.no_result and self:getEarlierSave(self:getWordToSave(step, entry))
+	local saved_note
+	if saved and saved.last_ts > 0 then
+		local date = datetime.secondsToDate(saved.last_ts)
+		local title = not saved.is_this_book and WordStore.titleOf(saved)
+		saved_note = title and T(_("Saved on %1 in “%2”"), date, BD.wrap(title)) or T(_("Saved on %1"), date)
+	end
 	local card = self:newCard(step.word, entry, step.index, #step.entries, {
+		saved_note = saved_note,
 		boxes = step.boxes,
 		anchor_top = self.cascade_anchor_top,
 		popup_position_mode = self:getPopupPositionMode(),
@@ -3457,6 +3489,7 @@ end
 
 -- What a tap on the heading opens.
 function FloatingDictionary:showEntryMenu(step, area)
+	local word = self:getWordToSave(step, step.entries[step.index])
 	local actions = {
 		{
 			text = _("Change the word…"),
@@ -3471,6 +3504,14 @@ function FloatingDictionary:showEntryMenu(step, area)
 			end,
 		},
 	}
+	if self:getEarlierSave(word) then
+		table.insert(actions, 1, {
+			text = _("Show the saved word"),
+			callback = function()
+				return WordReview:showWord(self, word)
+			end,
+		})
+	end
 	if not Device:isTouchDevice() then -- the keys do not reach the buttons of the card
 		local is_reached = { [ACTION_NAV_PREV] = true, [ACTION_NAV_NEXT] = true, change_word = true }
 		for __, buttons in ipairs({ self:newCardButtons(step, step.entries[step.index]) }) do

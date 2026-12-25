@@ -411,6 +411,7 @@ local Card = InputContainer:extend({
 	asked_word = nil, -- the word that was asked for, if the headword is another one
 	is_similar_word = false, -- the headword is only spelt like it, and may have nothing to do with it
 	note = nil, -- a line above the headword
+	saved_note = nil, -- another one, about the last time the word was saved
 	pronunciation = nil, -- stands beside it, if the style takes it out of the definition
 	counter = nil, -- "2/3", if there are several entries
 	dictionary_name = nil,
@@ -747,8 +748,8 @@ function Card:makeHeading(width)
 
 	local line = HorizontalGroup:new({ align = "top" })
 	local rows = VerticalGroup:new({ align = "left" })
-	if self.note then
-		table.insert(rows, self:makeLines(self.note, SMALL_TEXT_SIZE, width, 2, { color = Blitbuffer.COLOR_GRAY_4 }))
+	for _, note in pairs({ self.saved_note, self.note }) do
+		table.insert(rows, self:makeLines(note, SMALL_TEXT_SIZE, width, 2, { color = Blitbuffer.COLOR_GRAY_4 }))
 	end
 	if self.asked_word then
 		local sign = self.is_similar_word and "≈" or BD.mirroredUILayout() and "←" or "→"

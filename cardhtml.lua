@@ -16,6 +16,29 @@ function CardHtml.isHtml(text)
 	return tostring(text or ""):find("</?%a[^<>]*>") ~= nil
 end
 
+local SOUNDS = { wav = true, mp3 = true, ogg = true, oga = true, opus = true, spx = true, m4a = true, aac = true, flac = true, wma = true }
+
+local function isSound(name)
+	return SOUNDS[(name:match("^[^\n]*%.(%w+)%s*$") or ""):lower()] == true
+end
+
+-- Leaves out the recordings that some entries name or link to, as nothing here can play them: "<rref>river.wav</rref>",
+-- "[s]river.wav[/s]", and links around the picture of a loudspeaker. A link around a text loses only the link.
+function CardHtml.withoutSounds(text)
+	text = tostring(text or ""):gsub("%[s%]([^%[%]]*)%[/s%]", function(name)
+		return isSound(name) and "" or nil
+	end):gsub("<rref[^<>]*>([^<>]*)</rref>", function(name)
+		return isSound(name) and "" or nil
+	end)
+	return (text:gsub("(<[aA]%s[^<>]*[^/<>]>)(.-)</[aA]>", function(tag, content)
+		local target = tag:match("[hH][rR][eE][fF]%s*=%s*[\"']([^\"']*)") or ""
+		if target:find("^sound:") or isSound(target) then
+			local label = content:gsub("<[^<>]*>", "")
+			return label:find("%S") and not isSound(label) and content or ""
+		end
+	end))
+end
+
 -- Plain text of our own page. Each line of Hebrew, Arabic and the like runs in the direction of its first letter, as in
 -- KOReader's own window.
 local function newText(html)

@@ -1,0 +1,58 @@
+-- The card of a word that was saved at some earlier time says when and where, and leads to its sentence.
+--@variants classic kobo kindle
+return function(t)
+    local words = t:load("words")(t)
+    local WordStore = t:module("WordStore")
+    t:set("floatingdictionary_popup_style", t.variant)
+    local old = words.old_book("other.html", "The Other Book")
+    words.old_file(old, { { "apple", "An apple of another book." } })
+    WordStore.rows(t:ui())
+    words.add("river")
+
+    local function look_up(word)
+        t:close_windows()
+        t:hold(t:word_box(word))
+        t:wait_for(function() return t:card() end)
+        t:wait(0.4)
+    end
+
+    look_up("river")
+    t:check(t:find_text("^Saved on %d+%-%d+%-%d+$"),
+        "the card says that the word was saved before")
+    t:shot("this_book")
+    look_up("apple")
+    t:check(t:find_text("^Saved on 2023%-11%-1%d in “The Other Book”$"), "and in which other book")
+    t:shot("other_book")
+    t:tap_text("^apple$")
+    t:wait(0.3)
+    t:shot("menu")
+    t:tap_text("^Show the saved word$")
+    t:wait(0.4)
+    t:eq(words.flashcard(), "apple 1/1", "its flashcard opens")
+    t:check(t:find_text("of another book"), "with the sentence")
+    t:shot("flashcard")
+    t:key("Back")
+    t:wait(0.4)
+    t:eq(t:card() and t:card_word(), "apple", "the card is still there")
+    t:check(t:find_text("^Saved on"), "with its note")
+    t:tap_text("^apple$")
+    t:wait(0.3)
+    t:tap_text("^Show the saved word$")
+    t:wait(0.4)
+    t:tap_text("^Delete$")
+    t:wait(0.3)
+    t:tap_text("^Delete$", 1)
+    t:wait(0.5)
+    t:eq(t:card() and t:card_word(), "apple", "the card comes back after the word is deleted")
+    t:check(not t:find_text("^Saved on"), "without its note")
+
+    look_up("stream")
+    t:check(not t:find_text("^Saved on"), "nothing for a word that is not saved")
+    t:tap_action("vocabulary")
+    t:wait(0.3)
+    if t:find_text("^›$") or t:card().next_callback then
+        t:card().next_callback()
+        t:wait(0.4)
+    end
+    t:check(not t:find_text("^Saved on"), "nor for the one that has just been saved")
+end
