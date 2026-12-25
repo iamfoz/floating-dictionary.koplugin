@@ -1814,6 +1814,15 @@ function FloatingDictionary:hasVocabBuilder()
 	return self.ui ~= nil and (self.ui.vocabbuilder or self.ui.vocabulary_builder) ~= nil
 end
 
+-- KOReader tells its plugins about each look-up before it has an answer. With "Auto add new words" on, Vocabulary Builder
+-- takes the word at once, and "Save" need not offer it again.
+function FloatingDictionary:onWordLookedUp(word, _title, is_manual)
+	local settings = G_reader_settings:readSetting("vocabulary_builder")
+	if not is_manual then
+		self.word_taken_by_vocab_builder = settings and settings.enabled and self:hasVocabBuilder() and word or nil
+	end
+end
+
 -- Saves a word in Vocabulary Builder as well, as its own "Add to vocabulary
 -- builder" button does (is_manual makes it save the word even when its "auto add
 -- new words" is off). Returns whether Vocabulary Builder has got it.
@@ -2216,6 +2225,10 @@ function FloatingDictionary:patchDictionary()
 		if not plugin.pending_cascade_step then
 			plugin.saves, plugin.sent_to_vocab_builder = {}, {}
 		end
+		if plugin.word_taken_by_vocab_builder then
+			plugin.sent_to_vocab_builder[plugin.word_taken_by_vocab_builder] = true
+			plugin.word_taken_by_vocab_builder = nil
+		end
 
 		-- Nothing to show, or the example that shows how KOReader's own buttons are arranged ("Test button layout").
 		if not results or not results[1] or results[1].dict == require("gettext")("Layout preview") then
@@ -2502,7 +2515,11 @@ function FloatingDictionary:runSmallMenuAction(action_id, dict_self, lookup)
 		return self:toggleSaved(self:getWordToSave(step, step.entries[step.index]), lookup.selected)
 	elseif action_id == ACTION_WIKIPEDIA or action_id == ACTION_TRANSLATE then
 		-- If there is no connection and the reader does not want one, the menu stays as it is.
+		local menu = self.action_menu_popup
 		require("ui/network/manager"):runWhenOnline(function()
+			if self.action_menu_popup ~= menu then
+				return -- closed while the device was connecting
+			end
 			self:closeActionMenu()
 			if action_id == ACTION_WIKIPEDIA then
 				self:lookupWikipedia(dict_self, lookup.text, lookup.boxes)
@@ -2728,6 +2745,9 @@ function FloatingDictionary:searchBook(dict_self, text)
 	local ticked, usual = search.current_search_type or {}, search.default_search_type or {}
 	if text == "" then
 		return true
+	elseif G_reader_settings:has("fulltext_search_type") then
+		-- KOReader since the end of 2026 remembers what is ticked, and any search goes by it.
+		search:searchText(text)
 	elseif search.whole_words or search.case_insensitive == false or search.use_regex -- up to v2025
 		or ticked.flags ~= usual.flags or ticked.regex ~= usual.regex then
 		-- A search from outside the form would take away what the reader has ticked there.
@@ -3022,8 +3042,14 @@ function FloatingDictionary:runAction(action_id, step, entry)
 	end
 
 	if action_id == ACTION_WIKIPEDIA or action_id == ACTION_TRANSLATE then
-		-- If there is no connection and the reader does not want one, the card stays as it is.
-		require("ui/network/manager"):runWhenOnline(proceed)
+		-- If there is no connection and the reader does not want one, the card stays as it is. If there is one after a while,
+		-- the card may be closed, or another one open.
+		local session = self.cascade_history
+		require("ui/network/manager"):runWhenOnline(function()
+			if self.cascade_history == session then
+				proceed()
+			end
+		end)
 		return true
 	end
 	return proceed()
@@ -3279,6 +3305,9 @@ end
 -- Shows the answer to a look-up in place of KOReader's window: called by the patched showDict (see patchDictionary) for
 -- a word in the book as well as for one in the definition on the card.
 function FloatingDictionary:showPreview(dict_self, word, results, boxes, link, dict_close_callback)
+	if self.pending_cascade_step and self.cascade_history[1] then
+		dict_self.highlight = dict_self.highlight or self.cascade_history[1].highlight
+	end
 	local step = {
 		word = word,
 		results = results,
@@ -3489,12 +3518,20 @@ function FloatingDictionary:lookupInDefinition(text)
 		return true
 	end
 
-	self.pending_cascade_step = #self.cascade_history > 0
-	local highlight = self.pending_cascade_step and self.ui.highlight or nil
+	local n_steps = #self.cascade_history
+	self.pending_cascade_step = n_steps > 0
+	-- KOReader calls this when the look-up is cancelled, by a tap or in its form for a word without results. It would also
+	-- take the mark off the word in the book, whose card is still open: so it is not told about the selection.
+	local function hasEnded()
+		if #self.cascade_history == n_steps then
+			self.pending_cascade_step = false
+		end
+	end
 
 	-- onLookupWord's signature has changed across KOReader versions:
 	--   older: (word, box, highlight, link)
-	--   newer: (word, is_sane, box, highlight, link, dict_close_callback)
+	--   newer: (word, is_sane, box, highlight, link)
+	--   newest: (word, is_sane, box, highlight, link, dict_close_callback)
 	-- debug.getinfo tells us how many declared params this build has (the
 	-- colon-defined method includes an implicit leading `self`), so we call
 	-- with the matching shape instead of guessing and risking a double fire.
@@ -3508,11 +3545,11 @@ function FloatingDictionary:lookupInDefinition(text)
 	local ok, err
 	if nparams and nparams >= 6 then
 		ok, err = pcall(function()
-			dict_self:onLookupWord(text, false, nil, highlight, nil)
+			dict_self:onLookupWord(text, false, nil, nil, nil, nparams > 6 and n_steps > 0 and hasEnded or nil)
 		end)
 	else
 		ok, err = pcall(function()
-			dict_self:onLookupWord(text, nil, highlight, nil)
+			dict_self:onLookupWord(text, nil, nil, nil)
 		end)
 	end
 	if not ok then
@@ -3764,9 +3801,12 @@ function FloatingDictionary:patchFastDict()
 		end
 
 		local found, unread
+		local names_in_order = dict_names
 		if FloatingDictionary:isFastDictEnabled() and not fastdict_shared.session_disabled then
 			local ok, results, more = pcall(function()
-				return FloatingDictionary:getFastDictEngine(rd):lookup_words(words, dict_names, fuzzy_search)
+				local engine = FloatingDictionary:getFastDictEngine(rd)
+				names_in_order = dict_names and engine:order_names(dict_names)
+				return engine:lookup_words(words, dict_names, fuzzy_search)
 			end)
 			if not ok then
 				logger.warn("FastDict: engine error, disabled for this session:", results)
@@ -3792,7 +3832,7 @@ function FloatingDictionary:patchFastDict()
 		end
 
 		local cancelled = #unread > 0 and addSdcvResults(
-			sdcv, found, words, dict_names, unread, fuzzy_search, lookup_progress_msg)
+			sdcv, found, words, names_in_order, unread, fuzzy_search, lookup_progress_msg)
 		markSimilarWords(found)
 		local all_found = true
 		for _, entries in ipairs(found) do

@@ -62,6 +62,13 @@ return function(t)
         t:wait(0.8)
         t:check(t:top() == ui.search.input_dialog or t:n_windows() == 3, "another kind of search starts in the form")
         t:close_windows()
+        -- KOReader since the end of 2026 has this setting, and goes by it in any search.
+        t:set("fulltext_search_type", { regex = false, case_insensitive = false })
+        t:hold(box)
+        t:wait(0.6)
+        t:tap_action("search_book")
+        check_bar("a kind of search that KOReader remembers")
+        t:set("fulltext_search_type", nil)
         ui.search.current_search_type = usual
     end
 

@@ -83,7 +83,7 @@ function Engine:load()
     self.dicts = {}
     self.by_name = {} -- lists: two dictionaries can have the same name
     self.unknown_names = {}
-    for _, dir in ipairs(self.dict_dirs) do
+    for folder, dir in ipairs(self.dict_dirs) do
         local ifos = {}
         find_ifos(dir, ifos)
         -- sdcv uses readdir order; sorted order is a deliberate deterministic
@@ -92,6 +92,7 @@ function Engine:load()
         for _, ifo in ipairs(ifos) do
             local d = stardict.open(ifo, self.cache_dir)
             if d and has_name(d) then
+                d.folder = folder
                 self.dicts[#self.dicts + 1] = d
                 self.by_name[d.bookname] = self.by_name[d.bookname] or {}
                 table.insert(self.by_name[d.bookname], d)
@@ -100,7 +101,8 @@ function Engine:load()
     end
 end
 
--- The dictionaries to ask, in order. A name that is not known yet belongs to a
+-- The dictionaries to ask, in order: like KOReader, first all of those in the first folder, then those in the one for
+-- dictionaries with many words but poor definitions. A name that is not known yet belongs to a
 -- dictionary that was installed after the folders were read.
 function Engine:_ordered_dicts(dict_names)
     if not self.dicts then
@@ -118,14 +120,28 @@ function Engine:_ordered_dicts(dict_names)
             break
         end
     end
-    local order, seen = {}, {}
-    for _, name in ipairs(dict_names) do
-        for _, d in ipairs(not seen[name] and self.by_name[name] or {}) do
-            order[#order + 1] = d
+    local order = {}
+    for folder = 1, #self.dict_dirs do
+        local seen = {}
+        for _, name in ipairs(dict_names) do
+            for _, d in ipairs(not seen[name] and self.by_name[name] or {}) do
+                if d.folder == folder then
+                    order[#order + 1] = d
+                end
+            end
+            seen[name] = true
         end
-        seen[name] = true
     end
     return order
+end
+
+--- The names of these dictionaries in the order in which they answer.
+function Engine:order_names(dict_names)
+    local names = {}
+    for i, d in ipairs(self:_ordered_dicts(dict_names)) do
+        names[i] = d.bookname
+    end
+    return names
 end
 
 -- Words sdcv would route to regex/fuzzy/data lookup instead of simple lookup

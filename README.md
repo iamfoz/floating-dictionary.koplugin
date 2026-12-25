@@ -4,7 +4,7 @@
 
 Long-press a word and the card appears, with the definition, the name of the dictionary, and buttons such as **Highlight**, **Wikipedia**, **Translate** and **Save for review**. The words you save come back later as a short question, in a list, and as flashcards.
 
-**Current version: 6.5.3**
+**Current version: 6.5.4**
 
 ---
 

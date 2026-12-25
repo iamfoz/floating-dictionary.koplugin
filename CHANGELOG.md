@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [6.5.4] - 2026-12-25
+
+### Fixed
+
+- **Cancelling a look-up** of a word on the card took the mark off the word in the book, although its card was still open.
+- **Wikipedia and Translate** came up late if the device first had to connect to the network, and closed the card of another word that was open by then. Now they are forgotten when you close the card.
+- **Save** opened Vocabulary Builder's window "Vocabulary exists" for a word that Vocabulary Builder had just taken by itself, with its option to add new words automatically.
+- **Search** opened KOReader's form every time in the latest nightly builds of KOReader, once an option was ticked in it. These builds remember the option, so the search now starts at once and goes by it.
+- **KOReader's own window** shows the dictionaries in the folder `dict_ext`, meant for those with many words but poor definitions, after all others again.
+
 ## [6.5.3] - 2026-12-25
 
 ### Fixed
@@ -181,6 +191,7 @@ The oldest release on GitHub. Its package calls itself 6.0.1.
 There are no notes about older versions.
 
 [Unreleased]: https://github.com/iamfoz/floating-dictionary.koplugin/commits/main
+[6.5.4]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.4
 [6.5.3]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.3
 [6.5.2]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.2
 [6.5.1]: https://github.com/iamfoz/floating-dictionary.koplugin/releases/tag/v6.5.1
