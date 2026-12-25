@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "tag_name": "v6.6.0",
+      "name": "Floating Dictionary 6.6.0",
+      "assets": [
+        {
+          "name": "floatingdictionary.koplugin.zip",
+          "url": "https://github.com/iamfoz/floating-dictionary.koplugin/releases/download/v6.6.0/floatingdictionary.koplugin.zip",
+          "size": 209062,
+          "digest": "sha256:6cc872c8da9d92ddde3b0b64612630da77944cf3b34ed0807e734aadc74ca888"
+        }
+      ]
+    },
+    {
       "tag_name": "v6.5.1",
       "name": "Floating Dictionary 6.5.1",
       "assets": [
